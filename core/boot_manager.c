@@ -30,18 +30,22 @@ boot_mode_t bl_check_mode(void)
 
 uint8_t bl_app_is_valid(void)
 {
-    const uint32_t *flag = (const uint32_t *)BL_APP_FLAG_ADDR;
+    /*
+     * Flash layout at end of app region:
+     *   [app code/data ...] [CRC32-4B] [MAGIC-4B]
+     *   ^                  ^            ^
+     *   BL_APP_BASE        CRC_ADDR     BL_APP_FLAG_ADDR
+     */
+    const uint32_t *flag = (const uint32_t *)(uintptr_t)BL_APP_FLAG_ADDR;
     if (*flag != BL_APP_MAGIC) {
         return 0;
     }
 
-    /* Verify CRC of app region */
-    const uint8_t *app_start = (const uint8_t *)BL_APP_BASE;
-    uint32_t app_size = BL_APP_MAX_SIZE - 4u; /* exclude flag word */
-    uint32_t calc_crc = crc32(app_start, app_size);
+    uint32_t crc_region_size = BL_APP_MAX_SIZE - 8u; /* exclude CRC + magic */
+    const uint8_t *app_start = (const uint8_t *)(uintptr_t)BL_APP_BASE;
+    uint32_t calc_crc = crc32(app_start, crc_region_size);
 
-    /* CRC stored at end of app region (before flag) */
-    const uint32_t *stored_crc = (const uint32_t *)(uintptr_t)(BL_APP_BASE + app_size - 4u);
+    const uint32_t *stored_crc = (const uint32_t *)(uintptr_t)(BL_APP_BASE + crc_region_size);
     return (calc_crc == *stored_crc) ? 1u : 0u;
 }
 
