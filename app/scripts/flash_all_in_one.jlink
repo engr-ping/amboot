@@ -1,0 +1,16 @@
+device S32K144
+si SWD
+speed 4000
+connect
+halt
+unlock Kinetis
+sleep 1000
+loadfile /home/clipping/workspace/500-work/nonar/build/output.elf
+sleep 500
+mem8 0x400 16
+mem8 0x7FFF8 8
+mem8 0x8000 32
+printf "--- Flash verified. Starting bootloader without reset... ---\n"
+wreg MSP, 0x20000000
+wreg PC, 0x00002801
+g
