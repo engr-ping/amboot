@@ -1,5 +1,6 @@
 #include "Uds.h"
-#include "boot_jump.h"
+#include "aboot/aboot_app.h"
+#include "hal/hal_system.h"
 #include <string.h>
 
 /* ---- Module-local state ---- */
@@ -72,12 +73,23 @@ void Uds_RxIndication(const Can_MessageType *msg)
         return;
     }
 
-    len = msg->dlc;
-    if (len > UDS_REQ_BUFFER_SIZE) {
-        len = UDS_REQ_BUFFER_SIZE;
+    /* Support both aboot ISO-TP single frames (classic CAN SF: PCI length
+     * in the low nibble, payload follows) and direct raw UDS payloads used
+     * by the host unit tests. */
+    if (((msg->data[0] & 0xF0u) == 0x00u) &&
+        ((msg->data[0] & 0x0Fu) > 0u) &&
+        ((msg->data[0] & 0x0Fu) <= UDS_REQ_BUFFER_SIZE) &&
+        ((uint8_t)((msg->data[0] & 0x0Fu) + 1u) <= msg->dlc)) {
+        len = (uint8_t)(msg->data[0] & 0x0Fu);
+        memcpy(req_data, &msg->data[1], len);
+    } else {
+        len = msg->dlc;
+        if (len > UDS_REQ_BUFFER_SIZE) {
+            len = UDS_REQ_BUFFER_SIZE;
+        }
+        memcpy(req_data, msg->data, len);
     }
 
-    memcpy(req_data, msg->data, len);
     req_len   = len;
     uds_state = UDS_STATE_PROCESSING;
 
@@ -134,9 +146,18 @@ void Uds_MainFunction(void)
         respMsg.id         = UDS_TX_CAN_ID;
         respMsg.isExtended = FALSE;
         respMsg.isCanFd    = FALSE;
-        respMsg.dlc        = resp_len;
-        memset(respMsg.data, 0, sizeof(respMsg.data));
-        memcpy(respMsg.data, resp_data, resp_len);
+
+        /* aboot/tester uses ISO-TP single-frame responses. */
+        if (resp_len <= 7u) {
+            respMsg.dlc        = (uint8_t)(resp_len + 1u);
+            memset(respMsg.data, 0, sizeof(respMsg.data));
+            respMsg.data[0]    = (uint8_t)(resp_len & 0x0Fu);
+            memcpy(&respMsg.data[1], resp_data, resp_len);
+        } else {
+            respMsg.dlc        = resp_len;
+            memset(respMsg.data, 0, sizeof(respMsg.data));
+            memcpy(respMsg.data, resp_data, resp_len);
+        }
 
         if (CanIf_Transmit(CANIF_TX_PDU_UDS_RESP, &respMsg) == E_OK) {
             resp_pending = false;
@@ -157,11 +178,12 @@ void Uds_MainFunction(void)
     if (Uds_ResetRequested && !resp_pending) {
         Uds_ResetRequested = false;
         if (Uds_BootJump_GetFlag() == UDS_BOOT_JUMP_FLAG_MAGIC) {
-            boot_jump_set_flag();
-            system_reset();
-        } else {
-            system_reset();
+            /* aboot: set the paired BootManager upgrade_request; the PBL
+             * observes it after reset and enters flash mode. */
+            aboot_app_request_upgrade();
         }
+        hal_retention_prepare();
+        hal_system_reset();
     }
 }
 

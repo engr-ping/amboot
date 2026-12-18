@@ -1,10 +1,10 @@
 #include "Uds.h"
-#include "boot_jump.h"
 
 /*
  * boot_jump_pending is defined in Uds.c (static).
  * We use Uds_BootJump_SetFlag/GetFlag as the public interface.
- * The actual reset deferral is handled inside Uds_MainFunction.
+ * The actual reset deferral is handled inside Uds_MainFunction, which calls
+ * aboot_app_request_upgrade() before hal_system_reset().
  */
 
 static uint8_t boot_jump_flag = 0x00u;

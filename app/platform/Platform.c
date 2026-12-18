@@ -1,6 +1,5 @@
 #include "Platform.h"
 #include "App_Main.h"
-#include "boot_jump.h"
 
 /* Platform initialization stub — extend as needed */
 void Platform_Init(void)

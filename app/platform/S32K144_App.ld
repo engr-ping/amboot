@@ -1,21 +1,32 @@
 /*
- * Linker script for NXP S32K144 Application (with embedded bootloader)
- * Flash layout:
- *   0x00000000 - 0x000003FF : Bootloader vector table + code (before flash config)
- *   0x00000400 - 0x0000040F : S32K144 Flash Configuration Field (FSEC, FOPT, etc.)
- *   0x00000410 - 0x00007FFF : Bootloader rest of code + padding to 32KB
- *   0x00008000 - 0x0007FFFF : Application (480 KB)
- * RAM: 64 KB @ 0x1FFF0000
+ * aboot - S32K144 application example linker script (APP0 slot).
+ *
+ * The application is a standalone image linked at APP0 base 0x00008000 and
+ * loaded by the RAM SBL.  It shares the 64-byte BootManager reservation at
+ * 0x20000000 with the PBL (NOLOAD, not cleared by startup) and uses SRAM_U
+ * after the BootManager for its .data/.bss/stack.
+ *
+ * Memory layout (matches aboot/include/aboot/aboot_config_s32k144.h):
+ *   FLASH    0x00008000 .. 0x0002FFFF (APP0, 160 KB)
+ *   BOOT_MGR 0x20000000 .. 0x2000003F (64 B shared retention area, NOLOAD)
+ *   RAM      0x20000040 .. 0x20007FFF (SRAM_U after BootManager, stack top 0x20008000)
+ *
+ * The last 8 bytes of the slot are reserved for the BootManager/valid-magic
+ * phrase written by the SBL ( {0xFFFFFFFF, 0x55AA55AA} at slot_end - 8 ).
  */
+ENTRY(Reset_Handler)
 
 MEMORY
 {
-    FLASH (rx)  : ORIGIN = 0x00000000, LENGTH = 512K
-    RAM   (rwx) : ORIGIN = 0x1FFF0000, LENGTH = 64K
+    FLASH    (rx)  : ORIGIN = 0x00008000, LENGTH = 0x00028000
+    RAM      (rwx) : ORIGIN = 0x20000040, LENGTH = 0x00007FC0
+    BOOT_MGR (rw)  : ORIGIN = 0x20000000, LENGTH = 0x00000040
 }
 
-ENTRY(Reset_Handler)
+/* Application vector table base (written to SCB->VTOR by startup). */
+_app_base = ORIGIN(FLASH);
 
+/* Top of stack = end of SRAM_U (after BootManager). */
 _estack = ORIGIN(RAM) + LENGTH(RAM);
 
 _min_heap_size  = 0x200;
@@ -23,55 +34,27 @@ _min_stack_size = 0x400;
 
 SECTIONS
 {
-    /* Bootloader image at start of flash (0x00000000)
-     * Contains the bootloader binary embedded via bin2c
-     * Must not overlap with flash config field at 0x400
-     */
-    .bootloader :
-    {
-        . = ALIGN(4);
-        KEEP(*(.bootloader))
-        . = ALIGN(4);
-    } > FLASH
-
-    /* S32K144 Flash Configuration Field at 0x0000_0400
-     * Contains FSEC, FOPT, FPROT, FEPROT, FDPROT, backdoor key
-     * FSEC=0xFE means unsecured
-     */
-    .flash_config 0x00000400 :
-    {
-        KEEP(*(.flash_config))
-    } > FLASH
-
-    /* Pad bootloader region to 32KB boundary (0x8000) */
-    .bootloader_pad 0x00008000 :
-    {
-        . = ORIGIN(FLASH) + 0x8000;
-    } > FLASH
-
-    /* Application interrupt vector table at 0x8000 */
-    .isr_vector 0x00008000 :
+    .isr_vector :
     {
         . = ALIGN(4);
         KEEP(*(.isr_vector))
         . = ALIGN(4);
     } > FLASH
 
-    /* Code and read-only data */
     .text :
     {
         . = ALIGN(4);
         *(.text*)
         *(.rodata*)
         *(.rodata.*)
-        *(.init)
-        *(.fini)
+        KEEP(*(.init))
+        KEEP(*(.fini))
         *(.ARM.exidx*)
         . = ALIGN(4);
         _etext = .;
     } > FLASH
 
-    /* Initialized data: stored in FLASH, copied to RAM at startup */
+    /* Initialized data: linked for RAM, stored in Flash and copied at startup. */
     _sidata = LOADADDR(.data);
     .data :
     {
@@ -82,8 +65,8 @@ SECTIONS
         _edata = .;
     } > RAM AT > FLASH
 
-    /* Uninitialized data (zeroed at startup) */
-    .bss :
+    /* Uninitialized data (zeroed at startup). */
+    .bss (NOLOAD) :
     {
         . = ALIGN(4);
         _sbss = .;
@@ -93,15 +76,17 @@ SECTIONS
         _ebss = .;
     } > RAM
 
-    /* Bootloader app validity words at the end of the app region.
-     * 0x0007FFF8: CRC placeholder (bootloader CRC check is currently disabled)
-     * 0x0007FFFC: magic 0xDEADBEEF consumed by ../carboot
-     */
-    .app_validity 0x0007FFF8 :
+    /* Shared with the PBL; NOLOAD and excluded from startup clearing. */
+    .boot_mgr (NOLOAD) :
     {
-        KEEP(*(.app_validity))
-    } > FLASH
+        KEEP(*(.boot_mgr))
+    } > BOOT_MGR
 
     _end = .;
     end = _end;
+
+    /* Keep the final 8 bytes free for the SBL validity magic phrase. */
+    _app_validity_phrase = ORIGIN(FLASH) + LENGTH(FLASH) - 8;
+    ASSERT(_etext <= _app_validity_phrase,
+           "App image exceeds APP0 slot minus validity phrase area")
 }

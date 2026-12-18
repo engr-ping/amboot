@@ -1,37 +1,39 @@
 /*
- * Linker script for NXP S32K144
- * Flash: 512 KB @ 0x00000000
- * RAM:   64 KB  @ 0x1FFF0000
+ * Linker script for NXP S32K144 standalone application image (legacy helper).
+ * Prefer S32K144_App.ld for aboot APP0 slot images.
+ * Flash: APP0 160 KB @ 0x00008000
+ * RAM:   SRAM_U 32 KB @ 0x20000000 (first 64 B reserved for BootManager)
  */
 
 MEMORY
 {
-    FLASH (rx)  : ORIGIN = 0x00000000, LENGTH = 512K
-    RAM   (rwx) : ORIGIN = 0x1FFF0000, LENGTH = 64K
+    FLASH (rx)  : ORIGIN = 0x00008000, LENGTH = 0x00028000
+    RAM   (rwx) : ORIGIN = 0x20000040, LENGTH = 0x00007FC0
+    BOOT_MGR (rw) : ORIGIN = 0x20000000, LENGTH = 0x00000040
 }
 
 ENTRY(Reset_Handler)
 
-/* Top of stack = end of RAM */
+/* Top of stack = end of SRAM_U */
 _estack = ORIGIN(RAM) + LENGTH(RAM);
-
-/* Minimum heap/stack sizes for newlib */
 _min_heap_size  = 0x200;
 _min_stack_size = 0x400;
 
 SECTIONS
 {
-    /* Vector table and code in FLASH */
-    .text :
+    .isr_vector :
     {
         KEEP(*(.isr_vector))
+    } > FLASH
+
+    .text :
+    {
         *(.text*)
         *(.rodata*)
         *(.rodata.*)
         _etext = .;
     } > FLASH
 
-    /* Initialized data: stored in FLASH, copied to RAM at startup */
     _sidata = LOADADDR(.data);
     .data :
     {
@@ -40,8 +42,7 @@ SECTIONS
         _edata = .;
     } > RAM AT > FLASH
 
-    /* Uninitialized data (zeroed at startup) */
-    .bss :
+    .bss (NOLOAD) :
     {
         _sbss = .;
         *(.bss*)
@@ -49,7 +50,11 @@ SECTIONS
         _ebss = .;
     } > RAM
 
-    /* Stack overflow check marker — newlib sbrk needs 'end' (no underscore) */
+    .boot_mgr (NOLOAD) :
+    {
+        KEEP(*(.boot_mgr))
+    } > BOOT_MGR
+
     _end = .;
     end = _end;
 }

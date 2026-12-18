@@ -1,4 +1,5 @@
 #include <stdint.h>
+#include "aboot/aboot_app.h"
 
 /* FRDM-S32K144 RGB LED: Red=PTD15, Green=PTD16, Blue=PTB0 (all active low)
  * App uses GREEN (PTD16) fast blink to distinguish from bootloader RED */
@@ -29,6 +30,12 @@ static void delay_ms(uint32_t ms)
 void App_Main(void)
 {
     led_init();
+
+    /* aboot contract: survive the ~1 s startup window, then confirm the boot
+     * once so attempt_count is cleared.  In a production RTOS application
+     * move this into a 1 s one-shot task/timer after all critical init. */
+    delay_ms(1000u);
+    aboot_app_boot_confirm();
 
     while (1) {
         PTD_PCOR = LED_PIN;               /* ON */

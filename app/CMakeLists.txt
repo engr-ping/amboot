@@ -19,6 +19,15 @@ endif()
 # ---- FreeRTOS path (inside project) ----
 set(FREERTOS_DIR "${CMAKE_SOURCE_DIR}/freertos")
 
+# ---- aboot integration path ----
+set(ABOOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../aboot")
+if(NOT EXISTS "${ABOOT_DIR}/core/boot_manager.c")
+    message(FATAL_ERROR
+        "aboot sources not found at ${ABOOT_DIR}. "
+        "Keep app/ and aboot/ as sibling directories in the repository."
+    )
+endif()
+
 # ---- Compiler flags ----
 set(CPU_FLAGS "-mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16")
 
@@ -31,12 +40,12 @@ set(CMAKE_EXE_LINKER_FLAGS "${CPU_FLAGS} -Wl,--gc-sections -Wl,-Map=output.map -
 add_definitions(
     -DUSE_FREERTOS
     -DAPP_START_ADDR=0x00008000
+    -DABOOT_PLATFORM_S32K144
 )
 
 # ---- Include directories ----
 include_directories(
     app
-    boot
     canif
     com
     config
@@ -46,6 +55,8 @@ include_directories(
     uds
     vhal
     drivers/cmsis
+    ${ABOOT_DIR}/include
+    ${ABOOT_DIR}
     ${FREERTOS_DIR}/include
     ${FREERTOS_DIR}/portable/GCC/ARM_CM4F
 )
@@ -67,7 +78,6 @@ set(PROJECT_SOURCES
     # Application
     app/App_Main.c
     app/App_Diag.c
-    app/App_Validity.c
 
     # CAN Interface
     canif/CanIf.c
@@ -93,26 +103,12 @@ set(PROJECT_SOURCES
 
     # OSAL — FreeRTOS adaptation layer
     osal/Osal_FreeRTOS.c
+
+    # aboot shared BootManager/App integration (from sibling aboot/)
+    ${ABOOT_DIR}/core/boot_manager.c
+    ${ABOOT_DIR}/core/aboot_app.c
+    ${ABOOT_DIR}/pal/s32k144/hal_system_s32k144.c
 )
-
-# ---- Bootloader binary embedding (bin2c) ----
-set(BOOTLOADER_BIN_PATH "${CMAKE_SOURCE_DIR}/../carboot/build/bootloader.bin")
-set(BOOTLOADER_IMAGE_C  "${CMAKE_SOURCE_DIR}/boot/bootloader_image.c")
-set(BOOTLOADER_IMAGE_H  "${CMAKE_SOURCE_DIR}/boot/bootloader_image.h")
-
-add_custom_command(
-    OUTPUT  ${BOOTLOADER_IMAGE_C} ${BOOTLOADER_IMAGE_H}
-    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_SOURCE_DIR}/boot"
-    COMMAND python3 "${CMAKE_SOURCE_DIR}/scripts/bin2c.py"
-            "${BOOTLOADER_BIN_PATH}"
-            "${BOOTLOADER_IMAGE_C}"
-            "${BOOTLOADER_IMAGE_H}"
-            "bootloader_image"
-    DEPENDS "${BOOTLOADER_BIN_PATH}"
-    COMMENT "Embedding bootloader binary via bin2c"
-)
-
-list(APPEND PROJECT_SOURCES ${BOOTLOADER_IMAGE_C})
 
 # ---- Executable ----
 add_executable(output.elf ${PROJECT_SOURCES} ${FREERTOS_SOURCES})

@@ -86,16 +86,16 @@ g_pfnVectors:
     .section .text.Reset_Handler
     .type Reset_Handler, %function
 Reset_Handler:
-    /* Disable Watchdog (WDOG) — may be re-enabled after soft reset */
-    ldr   r0, =0x40064002     /* WDOG_CNT */
-    movw  r1, #0x20C3
-    strh  r1, [r0]
-    movw  r1, #0x28D9
-    strh  r1, [r0]
-    ldr   r0, =0x40064000     /* WDOG_CS */
-    movs  r1, #0
-    strh  r1, [r0]
+    /* Enable FPU (CP10/CP11) for the hard-float FreeRTOS port. */
+    ldr   r0, =0xE000ED88     /* SCB->CPACR */
+    ldr   r1, [r0]
+    orr   r1, r1, #(0xF << 20)
+    str   r1, [r0]
     dsb
+    isb
+
+    /* NOTE: do not touch WDOG here; the PBL normal boot path leaves the
+     * watchdog at reset state and the application may configure it later. */
 
     /* Copy .data section from FLASH to RAM */
     ldr   r0, =_sdata
@@ -125,11 +125,12 @@ Reset_Handler:
     blo   .L_zero_bss_loop
 
     /* ---- Vector Table Relocation ---- */
-    /* SCB->VTOR = 0x00008000 */
+    /* SCB->VTOR = _app_base (APP0 0x00008000) */
     ldr   r0, =0xE000ED08
-    ldr   r1, =0x00008000
+    ldr   r1, =_app_base
     str   r1, [r0]
     dsb
+    isb
 
     /* Call main() */
     bl    main
