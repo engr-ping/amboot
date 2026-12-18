@@ -487,10 +487,11 @@ aboot/
 │   └── s32k144_sbl.ld
 ├── examples/app/          # 示例 App 集成代码与链接脚本
 ├── tests/                 # 主机模拟测试（CTest）
-├── docs/
 ├── CMakeLists.txt         # 主机测试 + S32K144 交叉目标（CMake + GCC）
 └── README.md
 ```
+
+项目统一文档位于仓库根目录 `doc/`（`README.md`、`architecture.md`、`api.md`、`porting-guide.md`、`s32k144-memory.md`、`sbl-build.md`、`solution-evaluation.md`）。
 
 ---
 
@@ -528,7 +529,7 @@ aboot/
 
 | Subagent 任务 | 负责范围 | 交付与约束 |
 |---|---|---|
-| 架构/文档 | `.agent/agent.md`、`aboot/docs/*`、`README` | 记录 BootTable、SBL 裁剪、CMake 构建与验证步骤；不修改核心代码 |
+| 架构/文档 | `.agent/agent.md`、根目录 `doc/*`、`aboot/README.md` | 记录软件架构、API、移植、S32K144 内存方案、SBL 独立编译/生产 BIN、BootTable、CMake 构建与验证步骤；不修改核心代码 |
 | 核心/启动 | `core/`、`include/aboot/` | 保持 C1–C8；不引入平台头文件；核心不链接 BootTable 到 PBL |
 | SBL/BootTable/PAL | `sbl/`、`pal/`、`pal/s32k144/` | SBL 独立裁剪源码清单；BootTable 仅在 SBL；S32K144 寄存器实现与链接脚本 |
 | 协议/UDS | `protocol/` | BootTable 范围校验收口在 SBL 侧；PBL 不解析 BootTable；保持 UDS 行为与测试 |

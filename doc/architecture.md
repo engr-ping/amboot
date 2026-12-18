@@ -102,7 +102,7 @@
 |---|---|---|---|
 | BootManager 共享区 | `0x20000000`（SRAM_U 头部） | 64 B | `.boot_mgr` `NOLOAD`；PBL 与 App 双方链接脚本共同保留，复位后 SRAM_U 保留 |
 | SBL 执行区 | `0x1FFF8000`（SRAM_L 内） | 16 KB（`0x4000`） | 仅刷写模式使用；PBL 通过 UDS 直接接收写入，随后跳转执行 |
-| SRAM_L 其余 | `0x1FFF9000`–`0x1FFFFFFF` | 16 KB | PBL/App 可用；SBL 不用区域不得覆盖 |
+| SRAM_L 其余 | `0x1FFFC000`–`0x1FFFFFFF` | 16 KB | PBL/App 可用；SBL 不用区域不得覆盖 |
 | SRAM_U 其余 | `0x20000040`–`0x20007FFF` | — | PBL/App 栈、堆、通信缓冲；栈顶 `0x20008000` |
 | SRAM_L 整体 | `0x1FFF8000` | 32 KB | `ABOOT_RAM_L_BASE/SIZE` |
 | SRAM_U 整体 | `0x20000000` | 32 KB | `ABOOT_RAM_U_BASE/SIZE` |

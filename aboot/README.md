@@ -61,12 +61,10 @@ aboot/
 │   └── s32k144_sbl.ld
 ├── examples/app/        # 示例 App 集成代码、链接脚本与启动文件
 ├── tests/               # 主机模拟单元/集成测试
-├── docs/
-│   ├── architecture.md          # 架构与协议细节
-│   ├── solution-evaluation.md   # 方案选型评估与风险
-│   └── porting-guide.md         # 新平台移植指南
 └── CMakeLists.txt       # CMake + GCC：主机测试（CTest）与可选 ARM 交叉目标
 ```
+
+统一文档位于项目根目录 [doc/](../doc/README.md)。
 
 ---
 
@@ -89,7 +87,7 @@ S32K144 参考配置：P-Flash 512 KB（4 KB 扇区、8 字节编程对齐），
 Flash                                 SRAM
 0x00000000 +------------------+       0x1FFF8000 +------------------+
            | PBL    32 KB     |                  | SBL    16 KB     |
-0x00008000 +------------------+       0x1FFF9000 +------------------+
+0x00008000 +------------------+       0x1FFFC000 +------------------+
            | APP0  160 KB     |                  | 其余 SRAM_L      |
 0x00030000 +------------------+       0x20000000 +------------------+
            | APP1  160 KB     |                  | BootManager 64 B |
@@ -187,6 +185,12 @@ void app_request_firmware_upgrade(void)
 
 ## 6. 进一步阅读
 
-- [架构设计](docs/architecture.md)：分层边界、内存与链接契约、BootManager 读写顺序、启动决策流程、Flash 引擎策略、SBL 加载、UDS/ISO-TP 服务与会话/安全规则、刷写时序。
-- [方案评估](docs/solution-evaluation.md)：两阶段架构、HAL/PAL、Retention 与持久化、多 App、轮询 CAN、软件 CRC、安全占位算法等选型权衡与风险缓解。
-- [移植指南](docs/porting-guide.md)：新 MCU/平台的配置、PAL 实现、链接脚本、S32K144 专项参数、构建测试与 C1–C8 验证清单。
+项目文档统一位于根目录 `doc/`：
+
+- [文档中心](../doc/README.md)：文档索引、快速构建与目录概览。
+- [架构设计](../doc/architecture.md)：分层边界、内存与链接契约、BootManager、BootTable、启动决策、Flash 引擎、SBL 加载、UDS/ISO-TP 服务与刷写时序。
+- [API 参考](../doc/api.md)：核心 API、HAL 接口、协议 API、配置宏与 App 集成接口。
+- [移植指南](../doc/porting-guide.md)：新 MCU/平台的配置、PAL 实现、链接脚本、S32K144 专项参数与验证清单。
+- [S32K144 内存方案](../doc/s32k144-memory.md)：Flash/RAM 布局、链接脚本、BootManager、BootTable 与 Retention。
+- [SBL 独立编译与生产 BIN 方案](../doc/sbl-build.md)：SBL 裁剪源码清单、CMake `arm-sbl` 目标、生产 `.bin` 生成与校验。
+- [方案评估](../doc/solution-evaluation.md)：两阶段架构、HAL/PAL、Retention 与持久化、多 App、轮询 CAN、软件 CRC、安全占位算法等选型权衡与风险缓解。
