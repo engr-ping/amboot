@@ -1,0 +1,240 @@
+; SPDX-License-Identifier: Apache-2.0
+; aboot - S32K144 flash + verify (TRACE32 PRACTICE, MCP strict-compatible)
+; {
+;   "interface": 1,
+;   "strict": true,
+;   "arguments": {
+;     "image": {"type": "string"},
+;     "vtor": {"type": "address", "optional": true},
+;     "range": {"pattern": "^0x[0-9A-Fa-f]+--0x[0-9A-Fa-f]+$", "optional": true},
+;     "noprog": {"enum": ["0", "1"], "optional": true}
+;   }
+; }
+;
+; Programs an aboot ELF (PBL, SBL or APP) into the S32K144 P-Flash over SWD
+; and verifies it:
+;   [1] flash configuration field 0x400..0x40F (FSEC must be 0xFE = unsecure)
+;   [2] vector table at vtor: initial SP = 0x20008000, reset vector = Reset_Handler|1
+;   [3] full-image compare, Data.LOAD /DIFF (differences shown in AREA/message window)
+; Only sectors touched by image are erased (no /Erase), so sector 0 (PBL + FCF)
+; survives an APP flash. Mass erase is intentionally NOT offered here.
+;
+; Arguments (key=value, all strings):
+;   image   ELF file, absolute path, no spaces or quotes      (required)
+;   vtor    vector table base, e.g. 0x0 (PBL) or 0x8000 (APP) (default 0x0)
+;   range   flash range to erase/program                      (default 0x0--0x7FFFF)
+;   noprog  1 = verify only, no programming                   (default 0)
+;
+; Example:
+; { "image": "D:/500-project/101-pesionProject/amboot/aboot/s32ds/aboot_pbl/Debug_FLASH/aboot_pbl.elf", "noprog": "1" }
+;
+; Prerequisites: S32K144 board, debug cable on J14 (SWD), no other debugger session.
+
+ERROR.RESet
+PRinTer.Area
+
+PRIVATE &line &image &vtor &range &noprog
+GLOBAL &fails &chk_addr &chk_val &chk_name
+ENTRY %LINE &line
+
+&image=STRing.SCANAndExtract("&line","image=","")
+&vtor=STRing.SCANAndExtract("&line","vtor=","0x0")
+&range=STRing.SCANAndExtract("&line","range=","0x0--0x7FFFF")
+&noprog=STRing.SCANAndExtract("&line","noprog=","0")
+&fails=0
+
+PRINT "=== aboot flash + verify ==="
+PRINT "    image  : &image"
+PRINT "    vtor   : &vtor   range : &range   noprog : &noprog"
+
+IF ("&image"=="")
+(
+  PRINT %ERROR "[FAIL] argument image is required"
+  ENDDO
+)
+IF (STRing.SCAN(STRing.LoWeR("&image"),".elf",0)==-1)
+(
+  PRINT %ERROR "[FAIL] image must be an .elf file"
+  ENDDO
+)
+IF !OS.FILE.EXIST("&image")
+(
+  PRINT %ERROR "[FAIL] image not found: &image"
+  ENDDO
+)
+
+; --------------------------------------------------------------------------------
+; Connect
+RESet
+SYStem.RESet
+SYStem.CPU S32K144
+SYStem.CONFIG.DEBUGPORTTYPE SWD
+SYStem.Option DUALPORT ON
+SYStem.MemAccess DAP
+SYStem.JtagClock CTCK 10MHz
+Trace.DISable
+SYStem.Up
+
+GOSUB DisableBootrom
+GOSUB DisableWatchdog
+
+; Flash declaration: TRACE32 demo helper, declare only (no programming there)
+DO ~~/demo/arm/flash/s32k PREPAREONLY
+
+; --------------------------------------------------------------------------------
+; Program
+IF ("&noprog"!="1")
+(
+  PRINT "[INFO] programming &range from &image"
+  FLASH.ReProgram &range
+  Data.LOAD.Elf "&image"
+  FLASH.ReProgram OFF
+  PRINT "[INFO] programming done, resetting target"
+  SYStem.Down
+  SYStem.Up
+  GOSUB DisableBootrom
+  GOSUB DisableWatchdog
+)
+ELSE
+(
+  PRINT "[INFO] noprog=1: loading symbols only"
+  Data.LOAD.Elf "&image" /NoCODE
+)
+
+; --------------------------------------------------------------------------------
+; Cold-start state: SP and PC from the image vector table, halted at Reset_Handler
+; (the BootROM may otherwise own the reset PC after a debugger reset)
+Register.Set SP Data.Long(D:&vtor)
+Register.Set PC ADDRESS.OFFSET(Var.ADDRESS(Reset_Handler))
+PRINT "[INFO] PC set to Reset_Handler"
+
+; --------------------------------------------------------------------------------
+; [1] flash configuration field (device level)
+PRINT "[1] flash configuration field 0x400..0x40F"
+&chk_addr=0x400
+&chk_val=0xFFFFFFFF
+&chk_name="FCF backdoor key [0..3]"
+GOSUB CheckLong
+&chk_addr=0x404
+&chk_val=0xFFFFFFFF
+&chk_name="FCF backdoor key [4..7]"
+GOSUB CheckLong
+&chk_addr=0x408
+&chk_val=0xFFFFFFFF
+&chk_name="FCF PFPROT"
+GOSUB CheckLong
+&chk_addr=0x40C
+&chk_val=0xFE
+&chk_name="FCF FSEC (0xFE = unsecure)"
+GOSUB CheckByte
+&chk_addr=0x40D
+&chk_val=0xFF
+&chk_name="FCF FOPT"
+GOSUB CheckByte
+&chk_addr=0x40E
+&chk_val=0xFF
+&chk_name="FCF FEPROT"
+GOSUB CheckByte
+&chk_addr=0x40F
+&chk_val=0xFF
+&chk_name="FCF FDPROT"
+GOSUB CheckByte
+
+; --------------------------------------------------------------------------------
+; [2] vector table at vtor
+PRINT "[2] vector table at &vtor"
+&chk_addr=&vtor
+&chk_val=0x20008000
+&chk_name="initial SP (SRAM_U top)"
+GOSUB CheckLong
+IF (Data.Long(D:&vtor+4)==(ADDRESS.OFFSET(Var.ADDRESS(Reset_Handler))|1))
+(
+  PRINT "[PASS] reset vector matches Reset_Handler|1"
+)
+ELSE
+(
+  PRINT %ERROR "[FAIL] reset vector mismatch at &vtor+4"
+  &fails=&fails+1
+)
+
+; --------------------------------------------------------------------------------
+; [3] full-image compare
+PRINT "[3] full-image compare (Data.LOAD /DIFF)"
+Data.LOAD.Elf "&image" /DIFF
+PRINT "    no difference lines in the AREA/message window = PASS"
+
+; --------------------------------------------------------------------------------
+IF (&fails==0)
+(
+  PRINT "=== PASS: automatic checks [1][2] OK ==="
+)
+ELSE
+(
+  PRINT %ERROR "=== FAIL: &fails automatic check(s) failed ==="
+)
+ENDDO
+
+; ================================================================================
+CheckLong:
+(
+  IF (Data.Long(D:&chk_addr)==&chk_val)
+  (
+    PRINT "[PASS] &chk_name"
+  )
+  ELSE
+  (
+    PRINT %ERROR "[FAIL] &chk_name : read " %HEX Data.Long(D:&chk_addr) " expected &chk_val"
+    &fails=&fails+1
+  )
+  RETURN
+)
+
+CheckByte:
+(
+  IF (Data.Byte(D:&chk_addr)==&chk_val)
+  (
+    PRINT "[PASS] &chk_name"
+  )
+  ELSE
+  (
+    PRINT %ERROR "[FAIL] &chk_name : read " %HEX Data.Byte(D:&chk_addr) " expected &chk_val"
+    &fails=&fails+1
+  )
+  RETURN
+)
+
+; BootROM disable (from the TRACE32 S32K144 sieve demo)
+DisableBootrom:
+(
+  Data.Set SD:0x4007F010 %LE %Long 0x6
+  Data.Set SD:0x4007F014 %LE %Long 0x0
+  RETURN
+)
+
+; Watchdog disable with a small target routine (from the TRACE32 S32K144 sieve
+; demo). Runs at 0x20000000; the two words it uses are saved and restored.
+DisableWatchdog:
+(
+  LOCAL &tmp1 &tmp2
+  &tmp1=Data.Long(ST:0x20000000)
+  &tmp2=Data.Long(ST:0x20000004)
+  Register.SWAP
+  Data.Assemble ST:0x20000000  str  r1,[r0]
+  Data.Assemble ,              str  r3,[r2]
+  Data.Assemble ,              str  r5,[r4]
+  Data.Assemble ,              bkpt #0
+  Register.Set PC 0x20000000
+  Register.Set SP 0x20001000
+  Register.Set R0 0x40052004
+  Register.Set R1 0xD928C520
+  Register.Set R2 0x40052000
+  Register.Set R3 0x00002120
+  Register.Set R4 0x40052008
+  Register.Set R5 0x0000FFFF
+  Go.direct
+  WAIT !STATE.RUN()
+  Data.Set ST:0x20000000 %Long &tmp1
+  Data.Set ST:0x20000004 %Long &tmp2
+  Register.SWAP
+  RETURN
+)

@@ -315,7 +315,6 @@ cd aboot
 cmake -S . -B build -DABOOT_BUILD_ARM=ON
 cmake --build build --target arm-pbl
 cmake --build build --target arm-sbl
-cmake --build build --target arm-app
 ```
 
 - 工具链必须已安装（`arm-none-eabi-gcc`/`arm-none-eabi-objcopy` 在 `PATH` 中，或通过 `-DABOOT_ARM_GCC=...` 指定）；未安装时 CMake 自动跳过 ARM 目标，仅执行主机测试。

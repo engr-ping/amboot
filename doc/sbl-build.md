@@ -1,60 +1,80 @@
 # SBL 独立编译与生产 BIN 方案
 
-本文档说明如何将 `aboot` 的 RAM SBL（Secondary Bootloader）作为**独立裁剪镜像**编译，并生成用于产线/UDS 下载的 `.bin` 文件、校验产物以及生产发布注意事项。
+本文档说明 `aboot` 的 **SBL（Secondary Bootloader，Flash 服务镜像）** 如何作为独立裁剪镜像编译，生成用于 UDS 下载的 `.bin`，并给出校验与发布要求。职责边界以 `doc/architecture.md` §0 为准。
+
+## 0. 职责（需求基线）
+
+- **SBL 只负责两件事**：
+  1. **Flash 驱动**：段擦除、8 字节短语编程、回读校验、写 App 有效标记（FTFC）；
+  2. **Flash 表**：内嵌 `BootTable`，定义允许擦写的段、段边界与段有效魔数。
+- **SBL 不做的事**：不实现 UDS，不处理 ISO-TP，不直接驱动 CAN，不做启动决策，不跳转 App，不接管通信。
+- **SBL 独立编译、独立生成 BIN**，不与 PBL 共享链接清单，不内嵌于 PBL。
+- **调用方式**：PBL 把 SBL 镜像通过 UDS `0x34` / `0x36` / `0x37` 下载到 RAM `0x1FFF8000`，经 `0x31 FF01` 校验后，以 SBL 函数表（§3.1）**调用** SBL 的 Flash 函数。SBL 执行完毕返回 PBL，不被跳转接管。
 
 相关文件：
 
-- `aboot/CMakeLists.txt`：CMake + GCC/ARM 工具链构建定义
-- `aboot/sbl/startup_s32k144.S`、`aboot/sbl/sbl_main.c`
-- `aboot/sbl/s32k144_sbl.ld`
-- `aboot/sbl/boot_table.c`
-- `aboot/pbl/s32k144_pbl.ld`、`aboot/pbl/startup_s32k144.S`
-- `aboot/examples/app/s32k144_app.ld`、`aboot/examples/app/startup_s32k144.S`
+- `aboot/CMakeLists.txt`：CMake + GCC/ARM 工具链构建定义（`arm-sbl` 目标）
+- `aboot/sbl/sbl_api.c`：SBL 函数表与调用入口（目标结构，待实现）
+- `aboot/sbl/boot_table.c`：SBL 内嵌 BootTable
+- `aboot/sbl/s32k144_sbl.ld`、`aboot/sbl/startup_s32k144.S`：SBL 链接脚本与启动文件
+- `aboot/s32ds/aboot_sbl/`：SBL 的 S32DS 工程（链接同一套源码）
 
 ---
 
-## 1. 独立裁剪原则与源码清单
+## 1. 源码归属与独立裁剪
 
-SBL 运行于 SRAM_L `0x1FFF8000`（16 KB 窗口），由 PBL 通过 UDS 下载并跳转，必须独立裁剪，不能把 PBL 启动决策/App 表/SBL 加载器带进来；PBL 也不能链接 SBL 的 Flash 引擎和 BootTable。
+### 1.1 三个镜像的裁剪原则
 
-| 模块 | PBL（`ABOOT_PLATFORM_S32K144`，不定义 `ABOOT_TARGET_SBL`） | RAM SBL（额外定义 `ABOOT_TARGET_SBL`） | App 示例 |
+| 模块 | PBL（Flash 0x0，常驻） | SBL（RAM 0x1FFF8000，按需调用） | App（`amboot/app`） |
 |---|---|---|---|
-| `core/boot_main.c` | 包含（完整启动决策 + 刷写入口） | 包含（仅 `boot_flash_mode_init/loop`，`#if ABOOT_IS_PBL` 裁剪掉 `boot_decide/boot_main`） | — |
-| `core/app_table.c` | 包含 | **排除** | — |
-| `core/boot_jump.c` | 包含 | **排除** | — |
-| `core/sbl_loader.c` | 包含 | **排除** | — |
-| `core/aboot_app.c` | 排除 | **排除** | 包含 |
-| `core/boot_manager.c` | 包含 | 包含 | 包含 |
-| `core/boot_persist.c` | 包含 | 包含（可选持久化保存/访问） | — |
-| `core/crc32.c` | 包含 | 包含 | — |
-| `core/flash_engine.c` | **排除**（PBL 不得擦写 Flash） | 包含 | — |
-| `sbl/boot_table.c` | **排除**（PBL 不解析 BootTable） | 包含（SBL 内嵌刷写段表） | — |
-| `sbl/sbl_main.c` | — | 包含 | — |
-| `protocol/boot_protocol.c` | 包含 | 包含 | — |
-| `protocol/flash_service.c` | 包含（PBL 分支只下载 SBL 到 RAM） | 包含（SBL 分支按 BootTable 写 Flash） | — |
-| `protocol/isotp.c`、`protocol/uds_server.c` | 包含 | 包含 | — |
-| `pal/common/hal_crc_sw.c` | 包含 | 包含 | — |
-| `pal/s32k144/hal_*.c`（10 个文件） | 包含 | 包含 | 仅 `hal_system_s32k144.c`（示例） |
+| UDS / ISO-TP（`protocol/*`） | **包含**（全部 UDS） | **排除**（C9） | App 业务诊断（不含刷写服务） |
+| Flash 驱动（`core/flash_engine.c`、`pal/.../hal_flash_s32k144.c`） | **排除**（C10） | **包含** | 排除 |
+| Flash 表（`sbl/boot_table.c`） | **排除** | **包含** | 排除 |
+| SBL 函数表（`sbl/sbl_api.c`） | 排除 | **包含** | 排除 |
+| SBL 镜像下载与校验（`core/sbl_loader.c`） | **包含** | 排除 | 排除 |
+| App 候选表与跳转（`core/app_table.c`、`core/boot_jump.c`） | **包含** | 排除 | 排除 |
+| 启动决策（`core/boot_main.c`） | **包含** | 仅刷写模式辅助部分（如 `#if` 裁剪后的初始化） | 排除 |
+| BootManager（`core/boot_manager.c`） | 包含 | 排除（SBL 不访问 BootManager，见 architecture §9.2） | 包含（`aboot_app_*` 所需） |
+| 持久化（`core/boot_persist.c`） | 只读加载 | 保存 / 擦除（经 SBL 函数表暴露） | 排除 |
+| 通用（`core/crc32.c`、`pal/common/hal_crc_sw.c`） | 包含 | 包含 | 排除 |
+| 公共 PAL（时钟、引脚、时基、中断、看门狗、系统） | 包含 | 仅 Flash 所需部分（中断屏蔽、内存访问、系统相关） | 仅 `hal_system` |
 
-SBL 源码清单（与 `CMakeLists.txt` 中 `ABOOT_ARM_SBL_SRCS` 一致）：
+### 1.2 目标源码清单（架构基线）
+
+SBL 目标链接清单：
 
 ```text
-sbl/startup_s32k144.S
+sbl/startup_s32k144.S          （仅 .isr_vector 替换为 SBL 函数表头，见 §3.1）
+sbl/sbl_api.c
 sbl/boot_table.c
-sbl/sbl_main.c
+core/flash_engine.c
+core/boot_persist.c            （保存 / 擦除部分，ABOOT_TARGET_SBL 裁剪）
+core/crc32.c
+pal/common/hal_crc_sw.c
+pal/s32k144/hal_flash_s32k144.c
+pal/s32k144/hal_irq_s32k144.c   （FTFC 命令期间屏蔽中断）
+pal/s32k144/hal_memory_s32k144.c
+pal/s32k144/hal_system_s32k144.c
+```
+
+PBL 目标链接清单（不含 Flash 驱动与 BootTable）：
+
+```text
+pbl/startup_s32k144.S
+core/app_table.c
+core/boot_jump.c
 core/boot_main.c
 core/boot_manager.c
-core/boot_persist.c
+core/boot_persist.c            （只读加载）
 core/crc32.c
-core/flash_engine.c
+core/sbl_loader.c
 protocol/boot_protocol.c
-protocol/flash_service.c
+protocol/flash_service.c       （PBL 侧：把 UDS 转换为 SBL 函数调用）
 protocol/isotp.c
 protocol/uds_server.c
 pal/common/hal_crc_sw.c
 pal/s32k144/hal_clock_s32k144.c
 pal/s32k144/hal_comm_s32k144.c
-pal/s32k144/hal_flash_s32k144.c
 pal/s32k144/hal_irq_s32k144.c
 pal/s32k144/hal_memory_s32k144.c
 pal/s32k144/hal_pinmux_s32k144.c
@@ -63,36 +83,17 @@ pal/s32k144/hal_time_s32k144.c
 pal/s32k144/hal_wdog_s32k144.c
 ```
 
-PBL 源码清单（与 `CMakeLists.txt` 中 `ABOOT_ARM_PBL_SRCS` 一致）：
+### 1.3 当前实现与目标的差距（待办）
 
-```text
-pbl/startup_s32k144.S
-core/app_table.c
-core/boot_jump.c
-core/boot_main.c
-core/boot_manager.c
-core/boot_persist.c
-core/crc32.c
-core/sbl_loader.c
-protocol/boot_protocol.c
-protocol/flash_service.c
-protocol/isotp.c
-protocol/uds_server.c
-pal/common/hal_crc_sw.c
-pal/s32k144/hal_*.c（10 个文件）
-```
+本节列出尚未对齐的部分，改造完成后删除本表。
 
-App 示例源码清单（`ABOOT_ARM_APP_SRCS`）：
-
-```text
-examples/app/startup_s32k144.S
-examples/app/app_example.c
-core/aboot_app.c
-core/boot_manager.c
-pal/s32k144/hal_system_s32k144.c
-```
-
-> 说明：主机模拟测试中的 `aboot_host_sbl` 同样使用裁剪后的 SBL 源码集合（不含 `app_table.c`、`boot_jump.c`、`sbl_loader.c`、`aboot_app.c`），以确保 SBL 不依赖 PBL 专属符号；`test_uds_sbl` 链接该库。
+| 项目 | 当前 `CMakeLists.txt` / 代码 | 目标 |
+|---|---|---|
+| SBL 源文件 | 仍链接 `protocol/*`（UDS / ISO-TP）与 `sbl/sbl_main.c` | 移除 `protocol/*`，改为 `sbl/sbl_api.c` |
+| SBL 入口 | `sbl/startup_s32k144.S` 为向量表，`sbl_main.c` 运行 UDS | 镜像起始为 §3.1 函数表头，不运行 UDS |
+| PBL 对 SBL 的使用 | `sbl_loader_jump()` 跳转并接管 | `sbl_loader_validate()` 后改为 SBL 函数表调用 |
+| flash 操作路径 | PBL 的 `flash_service` 仍有直接 Flash 调用的分支 | 全部经 SBL 函数表（C10） |
+| `arm-app` 目标 | 已删除（示例 App 并入 `amboot/app`） | — |
 
 ---
 
@@ -117,13 +118,13 @@ cmake -S . -B build -DABOOT_BUILD_ARM=ON
 cmake --build build --target arm-sbl
 ```
 
-`arm-sbl` 是独立的 custom target，只编译上述 SBL 源文件，不需要先构建 PBL 或 App；修改 `sbl/boot_table.c`、`sbl/` 或共享的 `core/protocol/pal` 源文件后执行同一条命令即可重新生成 SBL。
+`arm-sbl` 是独立的 custom target，只编译 SBL 源文件，不需要先构建 PBL 或 App。修改 `sbl/` 或 SBL 使用的 `core/`、`pal/` 源文件后执行同一条命令即可重新生成 SBL。
 
 生成产物（默认位于 `aboot/build/arm/`）：
 
 | 文件 | 说明 |
 |---|---|
-| `aboot-sbl.elf` | 带调试信息/符号的 ELF，链接地址 `0x1FFF8000` |
+| `aboot-sbl.elf` | 带调试信息的 ELF，链接地址 `0x1FFF8000` |
 | `aboot-sbl.bin` | **生产下载使用**：`objcopy -O binary` 生成的平坦二进制，加载地址固定 `0x1FFF8000` |
 | `aboot-sbl.map` | 链接 map，用于检查段地址、`.bss` 末尾和链接窗口占用 |
 
@@ -133,9 +134,7 @@ cmake --build build --target arm-sbl
 arm-none-eabi-objcopy -O ihex build/arm/aboot-sbl.elf build/arm/aboot-sbl.hex
 ```
 
-### 2.3 CMake 实际执行的编译参数
-
-SBL 编译定义与参数（来自 `CMakeLists.txt`）：
+### 2.3 编译参数（来自 `CMakeLists.txt`）
 
 ```text
 arm-none-eabi-gcc
@@ -147,69 +146,53 @@ arm-none-eabi-gcc
   -T sbl/s32k144_sbl.ld -nostdlib
   -Wl,--gc-sections
   -Wl,-Map=<build>/arm/aboot-sbl.map
-  sbl/startup_s32k144.S <ABOOT_ARM_SBL_SRCS>
+  <SBL 源文件清单>
   -lgcc -o <build>/arm/aboot-sbl.elf
 
 arm-none-eabi-objcopy -O binary <build>/arm/aboot-sbl.elf <build>/arm/aboot-sbl.bin
 ```
 
-### 2.4 不依赖 CMake 的等价手工编译命令（CI/产线脚本参考）
+> 源文件清单以 `CMakeLists.txt` 为准。改造前，`CMakeLists.txt` 中的 SBL 清单仍包含 `protocol/*`（见 §1.3）。
 
-若产线脚本需要直接调用工具链，可使用与 CMake 相同的源文件清单与参数：
+### 2.4 S32DS 工程
+
+`aboot/s32ds/aboot_sbl/` 是 SBL 的 S32DS 工程，链接的源码与 CMake 目标一致，输出同一套 `.elf` / `.bin`：
 
 ```bash
-cd aboot
-mkdir -p build/arm
-TOOL=/opt/gcc-arm/bin
-CFLAGS="-mcpu=cortex-m4 -mthumb -mfloat-abi=soft -std=c99 -Os \
-  -Wall -Wextra -Werror -ffreestanding -fno-builtin \
-  -fdata-sections -ffunction-sections \
-  -DABOOT_PLATFORM_S32K144 -DABOOT_TARGET_SBL -Iinclude -I."
-
-$TOOL/arm-none-eabi-gcc $CFLAGS \
-  -T sbl/s32k144_sbl.ld -nostdlib -Wl,--gc-sections \
-  -Wl,-Map=build/arm/aboot-sbl.map \
-  sbl/startup_s32k144.S \
-  sbl/boot_table.c sbl/sbl_main.c \
-  core/boot_main.c core/boot_manager.c core/boot_persist.c \
-  core/crc32.c core/flash_engine.c \
-  protocol/boot_protocol.c protocol/flash_service.c \
-  protocol/isotp.c protocol/uds_server.c \
-  pal/common/hal_crc_sw.c \
-  pal/s32k144/hal_clock_s32k144.c \
-  pal/s32k144/hal_comm_s32k144.c \
-  pal/s32k144/hal_flash_s32k144.c \
-  pal/s32k144/hal_irq_s32k144.c \
-  pal/s32k144/hal_memory_s32k144.c \
-  pal/s32k144/hal_pinmux_s32k144.c \
-  pal/s32k144/hal_system_s32k144.c \
-  pal/s32k144/hal_time_s32k144.c \
-  pal/s32k144/hal_wdog_s32k144.c \
-  -lgcc -o build/arm/aboot-sbl.elf
-
-$TOOL/arm-none-eabi-objcopy -O binary \
-  build/arm/aboot-sbl.elf build/arm/aboot-sbl.bin
+aboot/s32ds/build_pbl.sh   # 目前只覆盖 PBL；SBL 构建脚本待补充
 ```
-
-> 建议优先使用 CMake 的 `arm-sbl` 目标，避免源文件清单与 `CMakeLists.txt` 漂移；手工命令主要用于产线流水线核对。
 
 ---
 
-## 3. SBL 生产 BIN 文件规格
+## 3. SBL 镜像规格
 
-### 3.1 镜像格式
+### 3.1 镜像结构（SBL 函数表头）
 
-- **格式**：原始平坦二进制（raw binary），无文件头、无额外封装头。
-- **链接/加载地址**：固定 `ABOOT_SBL_BASE = 0x1FFF8000`（SRAM_L 前 16 KB）。下载 `0x34` 请求中的地址必须为 `0x1FFF8000`，长度为 `.bin` 文件字节数。
-- **最大长度**：`<= ABOOT_SBL_SIZE = 0x4000`（16384 字节）。PBL 的 `sbl_loader_begin()` 与 `0x34` 校验会拒绝超过 16 KB 的长度。
-- **段内容**：
-  - 包含 `.isr_vector`（偏移 0）、`.text`、`.rodata`、`.data`（`.data` 的 LMA==VMA，位于平坦镜像中）；
-  - **不包含** `.bss`（`NOLOAD`）与 `.boot_mgr`（`NOLOAD`）；`.bss` 由 SBL 启动代码在 SRAM_L 窗口中清零，`.boot_mgr` 位于 `0x20000000` 独立保留区；
-  - **不包含** 链接符号表、调试信息、未来 RAM 空洞或 Flash 填充。
-- **首 8 字节必须为合法向量表**：
-  - 偏移 0：初始 MSP（当前为 `0x20008000`，小端 `00 80 00 20`）；
-  - 偏移 4：Reset_Handler 地址（Thumb 地址 bit0=1，位于 `0x1FFF8000..0x1FFFBFFF`，例如 `xx xx 80 1F`）。
-- **BootTable 内嵌在 `.rodata` 中**（`sbl/boot_table.c`），即使不单独导出，也随 SBL `.bin` 一起下载；PBL 不读取它。
+- **格式**：原始平坦二进制（raw binary），无外部文件头。
+- **加载地址**：固定 `ABOOT_SBL_BASE = 0x1FFF8000`（SRAM_L 前 16 KB）。UDS `0x34` 的地址必须为该值，长度为 `.bin` 字节数。
+- **最大长度**：`<= ABOOT_SBL_SIZE = 0x4000`（16384 字节）。
+- **镜像起始为函数表头**（取代旧的向量表）：
+
+```c
+typedef struct {
+    uint32_t magic;          /* ABOOT_SBL_API_MAGIC = 0x53424C31 ('SBL1') */
+    uint32_t version;        /* ABOOT_SBL_API_VERSION = 1 */
+    uint32_t image_size;     /* 镜像字节数，须与 PBL 下载长度一致 */
+    uint32_t reserved;
+    /* 函数指针（Thumb 地址，位于镜像范围内） */
+    int32_t (*erase_segment)(uint32_t seg_index);
+    int32_t (*program_phrase)(uint32_t addr, const uint8_t *data8);
+    int32_t (*table_query)(uint32_t addr, uint32_t len);
+    int32_t (*mark_app_valid)(uint32_t seg_index);
+    int32_t (*persist_save)(void);       /* 未启用时为 NULL */
+    int32_t (*persist_erase)(void);      /* 未启用时为 NULL */
+} sbl_api_t;
+```
+
+- **段内容**：`.sbl_api`（偏移 0）、`.text`、`.rodata`、`.data`（LMA==VMA，位于平坦镜像中）。
+- **不包含** `.bss`（`NOLOAD`）、`.boot_mgr`（`NOLOAD`，位于 `0x20000000` 保留区）、符号表、调试信息。
+- `.bss` 由 SBL 的 `sbl_api_init()` 在 PBL 调用前清零（位于 SRAM_L 窗口内，计入容量）。
+- **BootTable 内嵌在 `.rodata` 中**（`sbl/boot_table.c`），随 `.bin` 一起下载。
 
 ### 3.2 构建后检查（生产门禁）
 
@@ -217,72 +200,67 @@ $TOOL/arm-none-eabi-objcopy -O binary \
 # 1) ELF 段布局与大小
 arm-none-eabi-size build/arm/aboot-sbl.elf
 arm-none-eabi-objdump -h build/arm/aboot-sbl.elf | sed -n '1,40p'
-arm-none-eabi-objdump -s -j .isr_vector build/arm/aboot-sbl.elf
 
 # 2) BIN 文件大小
-wc -c build/arm/aboot-sbl.bin
-# 必须 <= 16384 (0x4000)
+wc -c build/arm/aboot-sbl.bin          # 必须 <= 16384 (0x4000)
 
-# 3) 检查输出首 8 字节（向量表）
-od -An -tx1 -N8 build/arm/aboot-sbl.bin
-# 期望 MSP 小端 00 80 00 20；第二字 PC 在 0x1FFF8000..0x1FFFBFFF 且最低位为 1
+# 3) 函数表头（前 16 字节）
+od -An -tx1 -N16 build/arm/aboot-sbl.bin
+# 期望：magic 小端 31 4C 42 53（'1LBS'），version 01 00 00 00
 
-# 4) 检查 ELF 各段地址与 .bss 末尾（确保 SBL 全部占用 <= 0x1FFFC000）
-# 期望：.isr_vector 起始 0x1FFF8000；map 中 _ebss <= 0x1FFFC000
-arm-none-eabi-nm -n build/arm/aboot-sbl.elf | grep -E '_sbss|_ebss|_sdata|_edata|_estack|Reset_Handler'
+# 4) 链接窗口占用
+arm-none-eabi-nm -n build/arm/aboot-sbl.elf | grep -E '_sbss|_ebss|_sdata|_edata'
+# 期望：_ebss <= 0x1FFFC000
 
-# 5) 计算生产下载用 CRC32（IEEE 802.3，与 PBL/SBL 协议一致）
-python3 - <<'PY'
-import zlib
-data = open('build/arm/aboot-sbl.bin', 'rb').read()
-print('size =', len(data), 'crc32 = 0x%08X' % (zlib.crc32(data) & 0xFFFFFFFF))
-PY
+# 5) 计算生产下载用 CRC32（IEEE 802.3，与 PBL 协议一致）
+python3 -c "import zlib,sys; d=open(sys.argv[1],'rb').read(); print('size =', len(d), 'crc32 = 0x%08X' % (zlib.crc32(d) & 0xFFFFFFFF))" build/arm/aboot-sbl.bin
 ```
 
 检查通过标准：
 
-1. `.isr_vector` 位于 `0x1FFF8000`，ELF 的入口/复位向量指向 SBL 窗口内 Thumb 地址；
-2. `.bin` 大小 `8 <= size <= 0x4000`；
-3. map/符号显示 `_ebss <= 0x1FFFC000`（`.text + .rodata + .data + .bss` 全部位于 16 KB 窗口；`.bss` 虽然不在 `.bin` 中，但运行时需要空间，必须计入容量）；
-4. 首 8 字节 MSP/PC 合法，且与 `sbl_loader_validate()` 的校验规则一致；
-5. 若启用 `ABOOT_REQUIRE_DOWNLOAD_CRC=1`，同时确认 PBL 与 SBL 编译定义一致。
+1. 镜像首 16 字节为合法函数表头（magic、version、image_size 与 `.bin` 大小一致）；
+2. 函数表中所有非 NULL 指针位于 `[0x1FFF8000, 0x1FFF8000 + size)` 且为 Thumb 地址（bit0 = 1）；
+3. `.bin` 大小 `<= 0x4000`，且 `_ebss <= 0x1FFFC000`（`.text + .rodata + .data + .bss` 全部位于 16 KB 窗口）；
+4. 若启用 `ABOOT_REQUIRE_DOWNLOAD_CRC=1`，PBL 与 SBL 的编译定义一致。
 
-当前实现的参考规模（`-Os`，随功能增加会变化）：SBL 可加载部分约 9.8 KB、`.bss` 约 4.2 KB，总计约 14 KB，距离 16 KB 约 2 KB 余量；若增加功能导致接近上限，可考虑精简 `ABOOT_TP_BUFFER_SIZE`、关闭不使用模块或优化字符串/协议代码，并使用 `arm-none-eabi-size`/map 确认。
+### 3.3 产线 / UDS 下载流程（PBL 调用 SBL）
 
-### 3.3 产线/UDS 下载流程
-
-1. 产线工具读取 `aboot-sbl.bin`，记录 `size` 与 `CRC32`（对完整文件字节计算，不包含 `.bss` 和 `.boot_mgr`）。
+1. 产线工具读取 `aboot-sbl.bin`，记录 `size` 与 `CRC32`（对完整文件字节计算）。
 2. PBL 进入刷写模式后：
    - `0x10 0x02` 进入编程会话；
    - `0x27` 种子/密钥解锁（当前为占位算法，生产必须替换）；
-   - `0x34 0x00 0x44 0x1FFF8000 <size_be32>`：下载地址固定 `0x1FFF8000`，长度即 `.bin` 字节数；
-   - 多次 `0x36` 传输 `.bin` 全部字节（BSC 从 1 递增）；
+   - `0x34 0x00 0x44 0x1FFF8000 <size_be32>`：下载地址固定 `0x1FFF8000`，长度为 `.bin` 字节数；
+   - 多次 `0x36` 传输 `.bin` 全部字节（块序号从 1 递增）；
    - `0x37` 结束传输，可选携带 4 字节大端 CRC32；
-   - `0x31 0x01 0xFF 0x01`（可选携带 CRC32）校验并触发延迟跳转到 SBL。
-3. SBL 接管后重新初始化 CAN/时钟/Flash，处于编程会话且安全等级 1 已解锁；上位机轮询 `0x3E` 确认 SBL 就绪。
-4. 后续 App 下载由 SBL 按 `sbl/boot_table.c` 的 BootTable 校验目标段并擦写；SBL `0x31 FF01` 写入 App 有效魔法，`0x11` 复位后 PBL 正常启动新 App。
+   - `0x31 0x01 0xFF 0x01`（可选携带 CRC32）：PBL 校验 SBL 镜像（长度、CRC、函数表头），状态置为 `LOADED`，**不跳转**。
+3. App 刷写由 PBL 经 SBL 完成：
+   - `0x34 <App 段地址> <长度>`：PBL 调用 SBL `table_query()` 判定段，再调用 `erase_segment()` 擦除；
+   - `0x36`：PBL 暂存数据，满 8 字节调用 `program_phrase()`；
+   - `0x37` 与 `0x31 0x01 0xFF 0x01`：PBL 校验 CRC，调用 `mark_app_valid()`；
+   - `0x11 0x01`：复位（启用持久化时先调用 `persist_save()`）。
+4. 复位后 PBL 正常启动路径跳转新 App。
 
-> 若希望强制下载 CRC，在编译时向 PBL 与 SBL 都加入 `-DABOOT_REQUIRE_DOWNLOAD_CRC=1`（例如在 `aboot/CMakeLists.txt` 的 `ABOOT_ARM_CFLAGS` 或对应编译定义中追加），上位机必须按协议携带大端 CRC32；默认配置为 0，允许简单上位机省略 CRC。
+> 若希望强制下载 CRC，在编译时向 PBL 与 SBL 都加入 `-DABOOT_REQUIRE_DOWNLOAD_CRC=1`；上位机须携带大端 CRC32。默认配置为 0。
 
 ### 3.4 生产发布清单
 
-- [ ] 已替换占位安全算法（`ABOOT_SECURITY_SEED` / `ABOOT_SECURITY_KEY_MASK`，当前 `0x27` 为联调占位，禁止直接量产）
-- [ ] 已确认 `sbl/boot_table.c` 中的刷写段地址/大小与产品 Flash 布局、App 链接脚本一致；BootTable 魔数/版本变更时同步测试
-- [ ] SBL ELF/BIN/MAP 已归档，`.bin` 大小 <= `0x4000`，`_ebss <= 0x1FFFC000`
-- [ ] 向量表检查通过（MSP=`0x20008000`，PC 在 `0x1FFF8000..0x1FFFBFFE` 且 Thumb 位=1）
-- [ ] PBL BIN 大小 <= `0x8000`，App BIN 位于对应槽位且末尾有效标记由 SBL Finalize 写入；App 槽位最后 8 字节保留
-- [ ] 主机/测试全部通过：`cmake --build build && (cd build && ctest --output-on-failure)`
-- [ ] 若启用持久化：确认 `0x7F000` 不在任何 BootTable/App 槽位内，且仅在 RAM SBL 保存
-- [ ] 实际 S32K144 板卡验证 Flash 擦写时序、CAN 500 kbps 通信、看门狗与复位后 BootManager Retention 行为
+- [ ] 已替换占位安全算法（`ABOOT_SECURITY_SEED` / `ABOOT_SECURITY_KEY_MASK`；当前 `0x27` 仅为联调占位，禁止直接量产）
+- [ ] `sbl/boot_table.c` 中的刷写段地址/大小与产品 Flash 布局、App 链接脚本一致；BootTable 魔数/版本变更时同步测试
+- [ ] SBL ELF / BIN / MAP 已归档；`.bin` 大小 `<= 0x4000`，`_ebss <= 0x1FFFC000`
+- [ ] 函数表头检查通过（magic、version、image_size，所有函数指针在镜像范围内）
+- [ ] PBL BIN 大小 `<= 0x8000`；App 槽位末尾 8 字节保留给有效标记（由 SBL 的 `mark_app_valid()` 写入）
+- [ ] 主机测试全部通过：`cmake --build build && (cd build && ctest --output-on-failure)`
+- [ ] 若启用持久化：确认 `0x7F000` 不在任何 BootTable / App 槽位内，且保存只经 SBL 函数表执行
+- [ ] 实际 S32K144 板卡验证 Flash 擦写时序、CAN 500 kbps 通信、看门狗与复位后 BootManager 保留区行为
 
 ---
 
-## 4. PBL / App BIN 产物说明（配套）
+## 4. 三个镜像的产物说明
 
-| 目标 | 命令 | 产物（`build/arm/`） | 加载地址 | 大小限制 | 说明 |
+| 镜像 | CMake 目标 | 产物（`build/arm/`） | 加载地址 | 大小限制 | 说明 |
 |---|---|---|---|---|---|
-| PBL | `cmake --build build --target arm-pbl` | `aboot-pbl.elf` / `aboot-pbl.bin` / `.map` | `0x00000000`（P-Flash） | `<= 0x8000`（32 KB） | `.data` LMA 在 Flash，`.boot_mgr` NOLOAD 排除，无 RAM 空洞 |
-| SBL | `cmake --build build --target arm-sbl` | `aboot-sbl.elf` / `aboot-sbl.bin` / `.map` | `0x1FFF8000`（SRAM_L） | `<= 0x4000`（16 KB） | 独立裁剪镜像，经 UDS 下载，不直接烧录到 Flash |
-| App 示例 | `cmake --build build --target arm-app` | `app-example.elf` / `app-example.bin` / `.map` | `0x00008000`（APP0） | `<= APP0_SIZE - 8`（建议） | `APP` 示例；生产 App 按槽位修改链接脚本并保留末尾 8 字节有效短语区 |
+| PBL | `arm-pbl` | `aboot-pbl.elf` / `.bin` / `.map` | `0x00000000`（P-Flash） | `<= 0x8000`（32 KB） | 常驻 Flash；全部 UDS；`.boot_mgr` NOLOAD |
+| **SBL** | `arm-sbl` | `aboot-sbl.elf` / **`.bin`** / `.map` | `0x1FFF8000`（SRAM_L） | `<= 0x4000`（16 KB） | 独立 BIN；经 UDS 下载到 RAM，由 PBL 调用；不烧录到 Flash |
+| App | 见 `amboot/app` 工程 | App 镜像（按槽位） | APP0 `0x00008000` 起 | 按槽位大小 | 独立工程（`amboot/app`），通过 `../aboot` 链接 BootManager 与 App 接口；不包含刷写服务 |
 
-所有 `.bin` 均由 `arm-none-eabi-objcopy -O binary` 生成，采用平坦二进制格式，无额外包装头；下载地址由 UDS `0x34` 请求显式指定。PBL 生产烧录到 Flash 起始 `0x00000000`，App 由 SBL 下载到对应 BootTable 段；SBL 只经 UDS 下载到 RAM 执行，不占用 P-Flash 分区。
+所有 `.bin` 均由 `arm-none-eabi-objcopy -O binary` 生成，为平坦二进制、无额外包装头；下载地址由 UDS `0x34` 请求显式指定。PBL 烧录到 Flash 起始 `0x00000000`；SBL 只经 UDS 下载到 RAM，不占用 P-Flash；App 由 PBL/SBL 写入对应 BootTable 段。

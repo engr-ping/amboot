@@ -1,0 +1,238 @@
+; --------------------------------------------------------------------------------
+; @Title: aboot - S32K144 flash + verify + debug setup (TRACE32 PowerView)
+; @Description:
+;   Stand-alone script: open TRACE32 PowerView (S32K144, debug cable on J14),
+;   then run this file. It will
+;     1. connect to the S32K144 over SWD (BootROM and watchdog disabled),
+;     2. program the ELF into the P-Flash (only sectors the ELF touches) and
+;        verify it: FCF/FSEC, vector table, full-image compare (Data.LOAD /DIFF),
+;     3. set PC/SP to the image Reset_Handler and the vector table SP,
+;     4. set an on-chip breakpoint at &BREAK and open the source/register windows.
+;   The target stays HALTED at Reset_Handler. Press Go (F5) or Step to debug.
+;
+;   How to run:
+;     PowerView: File > Run Script ... > select this file
+;     or PowerView command line: DO <path>\aboot_s32k144_flash_debug.cmm
+;
+;   Settings: edit the block below (default = PBL from the S32DS build).
+;     &ELF     image to debug/program (default: ../s32ds/aboot_pbl/Debug_FLASH/aboot_pbl.elf)
+;     &VTOR    vector table base of the image: 0x0 for PBL, 0x8000 for APP0
+;     &RANGE   flash range to erase/program; only touched sectors are erased
+;     &DOFLASH 1 = program + verify, 0 = debug only (no flash write)
+;     &BREAK   function for the on-chip breakpoint ("" = none)
+;
+;   Notes:
+;     - Mass erase is not used here: it would erase the PBL and the FCF.
+;     - The TRACE32 demo helper ~~/demo/arm/flash/s32k.cmm declares the flash.
+; --------------------------------------------------------------------------------
+
+LOCAL &scriptdir &ELF &VTOR &RANGE &DOFLASH &BREAK
+GLOBAL &fails &chk_addr &chk_val &chk_name
+
+; ---- settings ---------------------------------------------------------------------
+&scriptdir=OS.PPD()
+&ELF="&scriptdir/../s32ds/aboot_pbl/Debug_FLASH/aboot_pbl.elf"
+&VTOR=0x0
+&RANGE=0x0--0x7FFFF
+&DOFLASH=1
+;&BREAK=boot_main
+; ------------------------------------------------------------------------------------
+
+&fails=0
+PRINT "=== aboot S32K144 flash + verify + debug ==="
+PRINT "    image   : &ELF"
+;PRINT "    vtor    : &VTOR   range : &RANGE   flash : &DOFLASH   break : &BREAK"
+
+IF !OS.FILE.EXIST("&ELF")
+(
+  PRINT %ERROR "[FAIL] image not found: &ELF"
+  PRINT %ERROR "       build the S32DS project aboot_pbl first, or edit &ELF above"
+  ENDDO
+)
+
+; --------------------------------------------------------------------------------
+; 1. connect
+WinCLEAR
+RESet
+SYStem.RESet
+SYStem.CPU S32K144
+SYStem.CONFIG.DEBUGPORTTYPE SWD
+SYStem.Option DUALPORT ON
+SYStem.MemAccess DAP
+SYStem.JtagClock CTCK 10MHz
+Trace.DISable
+SYStem.Up
+
+GOSUB DisableBootrom
+GOSUB DisableWatchdog
+
+; flash declaration (TRACE32 demo helper, declare only)
+DO ~~/demo/arm/flash/s32k PREPAREONLY
+
+; --------------------------------------------------------------------------------
+; 2. program (only sectors touched by the ELF are erased)
+IF (&DOFLASH==1)
+(
+  PRINT "[INFO] programming &RANGE from &ELF"
+  FLASH.ReProgram &RANGE
+  Data.LOAD.Elf "&ELF"
+  FLASH.ReProgram OFF
+  PRINT "[INFO] programming done, resetting target"
+  SYStem.Down
+  SYStem.Up
+  GOSUB DisableBootrom
+  GOSUB DisableWatchdog
+)
+ELSE
+(
+  PRINT "[INFO] debug only: loading symbols, no flash write"
+  Data.LOAD.Elf "&ELF" /NoCODE
+)
+
+; --------------------------------------------------------------------------------
+; 3. cold-start state: SP from the vector table, PC = Reset_Handler
+; (after a debugger reset the BootROM may own the PC, so set it explicitly)
+Register.Set SP Data.Long(D:&VTOR)
+Register.Set PC ADDRESS.OFFSET(Var.ADDRESS(Reset_Handler))
+PRINT "[INFO] PC = Reset_Handler, SP = vector table[0]"
+
+; --------------------------------------------------------------------------------
+; 4. verify
+PRINT "[1] flash configuration field 0x400..0x40F"
+&chk_addr=0x400
+&chk_val=0xFFFFFFFF
+&chk_name="FCF backdoor key [0..3]"
+GOSUB CheckLong
+&chk_addr=0x404
+&chk_val=0xFFFFFFFF
+&chk_name="FCF backdoor key [4..7]"
+GOSUB CheckLong
+&chk_addr=0x408
+&chk_val=0xFFFFFFFF
+&chk_name="FCF PFPROT"
+GOSUB CheckLong
+&chk_addr=0x40C
+&chk_val=0xFE
+&chk_name="FCF FSEC (0xFE = unsecure)"
+GOSUB CheckByte
+&chk_addr=0x40D
+&chk_val=0xFF
+&chk_name="FCF FOPT"
+GOSUB CheckByte
+&chk_addr=0x40E
+&chk_val=0xFF
+&chk_name="FCF FEPROT"
+GOSUB CheckByte
+&chk_addr=0x40F
+&chk_val=0xFF
+&chk_name="FCF FDPROT"
+GOSUB CheckByte
+
+PRINT "[2] vector table at &VTOR"
+&chk_addr=&VTOR
+&chk_val=0x20008000
+&chk_name="initial SP (SRAM_U top)"
+GOSUB CheckLong
+IF (Data.Long(D:&VTOR+4)==(ADDRESS.OFFSET(Var.ADDRESS(Reset_Handler))|1))
+(
+  PRINT "[PASS] reset vector matches Reset_Handler|1"
+)
+ELSE
+(
+  PRINT %ERROR "[FAIL] reset vector mismatch at &VTOR+4"
+  &fails=&fails+1
+)
+
+PRINT "[3] full-image compare (Data.LOAD /DIFF): no difference lines in the AREA window = PASS"
+Data.LOAD.Elf "&ELF" /DIFF
+
+IF (&fails==0)
+(
+  PRINT "=== PASS: automatic checks OK ==="
+)
+ELSE
+(
+  PRINT %ERROR "=== FAIL: &fails automatic check(s) failed, see above ==="
+)
+
+; --------------------------------------------------------------------------------
+; 5. debug setup
+IF ("&BREAK"!="")
+(
+  Break.Set &BREAK /Onchip
+  PRINT "[INFO] on-chip breakpoint at &BREAK (flash needs /Onchip, not software breakpoints)"
+)
+
+Mode.Hll
+List.auto
+Register.view
+PRINT "[INFO] target halted at Reset_Handler. Press Go (F5) to run to the breakpoint, or Step."
+ENDDO
+
+; ================================================================================
+; subroutines
+; ================================================================================
+
+CheckLong:
+(
+  IF (Data.Long(D:&chk_addr)==&chk_val)
+  (
+    PRINT "[PASS] &chk_name"
+  )
+  ELSE
+  (
+    PRINT %ERROR "[FAIL] &chk_name : read " %HEX Data.Long(D:&chk_addr) " expected &chk_val"
+    &fails=&fails+1
+  )
+  RETURN
+)
+
+CheckByte:
+(
+  IF (Data.Byte(D:&chk_addr)==&chk_val)
+  (
+    PRINT "[PASS] &chk_name"
+  )
+  ELSE
+  (
+    PRINT %ERROR "[FAIL] &chk_name : read " %HEX Data.Byte(D:&chk_addr) " expected &chk_val"
+    &fails=&fails+1
+  )
+  RETURN
+)
+
+; BootROM disable (from the TRACE32 S32K144 sieve demo)
+DisableBootrom:
+(
+  Data.Set SD:0x4007F010 %LE %Long 0x6
+  Data.Set SD:0x4007F014 %LE %Long 0x0
+  RETURN
+)
+
+; Watchdog disable with a small target routine (from the TRACE32 S32K144 sieve
+; demo). Runs at 0x20000000; the two words it uses are saved and restored.
+DisableWatchdog:
+(
+  LOCAL &tmp1 &tmp2
+  &tmp1=Data.Long(ST:0x20000000)
+  &tmp2=Data.Long(ST:0x20000004)
+  Register.SWAP
+  Data.Assemble ST:0x20000000  str  r1,[r0]
+  Data.Assemble ,              str  r3,[r2]
+  Data.Assemble ,              str  r5,[r4]
+  Data.Assemble ,              bkpt #0
+  Register.Set PC 0x20000000
+  Register.Set SP 0x20001000
+  Register.Set R0 0x40052004
+  Register.Set R1 0xD928C520
+  Register.Set R2 0x40052000
+  Register.Set R3 0x00002120
+  Register.Set R4 0x40052008
+  Register.Set R5 0x0000FFFF
+  Go.direct
+  WAIT !STATE.RUN()
+  Data.Set ST:0x20000000 %Long &tmp1
+  Data.Set ST:0x20000004 %Long &tmp2
+  Register.SWAP
+  RETURN
+)

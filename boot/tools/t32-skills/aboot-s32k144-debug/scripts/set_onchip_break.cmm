@@ -1,0 +1,30 @@
+; SPDX-License-Identifier: Apache-2.0
+; aboot - set an on-chip (hardware, FPB) breakpoint. Flash cannot take software
+; breakpoints (bkpt writes), so code breakpoints in P-Flash must be /Onchip.
+; {
+;   "interface": 1,
+;   "strict": true,
+;   "arguments": {
+;     "address": {"type": "address"}
+;   }
+; }
+;
+; Example:
+; { "address": "boot_main" }
+
+ERROR.RESet
+PRinTer.Area
+
+PRIVATE &line &address
+ENTRY %LINE &line
+
+&address=STRing.SCANAndExtract("&line","address=","")
+IF ("&address"=="")
+(
+  PRINT %ERROR "[FAIL] argument address is required"
+  ENDDO
+)
+
+Break.Set &address /Onchip
+PRINT "[PASS] on-chip breakpoint set at &address"
+Break.List

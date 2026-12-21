@@ -33,14 +33,13 @@ cd aboot
 cmake -S . -B build -DABOOT_BUILD_ARM=ON
 cmake --build build --target arm-pbl
 cmake --build build --target arm-sbl
-cmake --build build --target arm-app
 ```
 
 生成文件位于 `aboot/build/arm/`：
 
 - `aboot-pbl.elf` / `aboot-pbl.bin`（链接 Flash `0x00000000`，<= 32 KB）
 - `aboot-sbl.elf` / `aboot-sbl.bin`（链接 SRAM_L `0x1FFF8000`，<= 16 KB，单独裁剪编译）
-- `app-example.elf` / `app-example.bin`（示例 App，链接 APP0 `0x00008000`）
+- App 镜像：见仓库根目录 `amboot/app` 工程（独立构建，链接 APP0 `0x00008000`）
 
 ## 源码目录概览
 
@@ -48,15 +47,14 @@ cmake --build build --target arm-app
 aboot/
 ├── include/aboot/         # 公共配置、核心接口与 BootTable 定义
 ├── core/                  # L3 平台无关核心：启动决策、BootManager、App 表、Flash 引擎、SBL 加载
-├── protocol/              # L4 协议层：ISO-TP、UDS 服务、刷写服务
+├── protocol/              # L4 协议层（仅 PBL）：ISO-TP、UDS 服务、刷写请求转换
 ├── hal/                   # L1 HAL 接口头
 ├── pal/
 │   ├── common/            # 通用软件 CRC32 HAL
 │   ├── sim/               # 主机模拟 PAL（Flash/RAM/CAN/时间/初始化计数）
 │   └── s32k144/           # S32K144 PAL：FTFC、FlexCAN、时钟、引脚、SysTick、WDOG、Retention
 ├── pbl/                   # PBL 启动文件与链接脚本
-├── sbl/                   # SBL 独立入口、BootTable（boot_table.c）、启动文件与链接脚本
-├── examples/app/          # 示例 App 集成代码与链接脚本
+├── sbl/                   # SBL：Flash 驱动与 Flash 表（sbl_api.c、boot_table.c）、函数表启动文件与链接脚本
 ├── tests/                 # 主机模拟 CTest 测试
 └── CMakeLists.txt         # CMake + GCC 构建脚本
 ```

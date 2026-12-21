@@ -161,13 +161,13 @@ SRAM_L (0x1FFF8000 .. 0x1FFFFFFF)       SRAM_U (0x20000000 .. 0x20007FFF)
 | `_sidata` / `_sdata` / `_edata` | 平坦 RAM 镜像中 LMA == VMA | SBL 启动自拷贝为空操作 |
 | `_sbss` / `_ebss` | `.bss` 范围 | SBL 启动清零 |
 
-- SBL 镜像由 PBL 下载到 `0x1FFF8000`；`.isr_vector` 位于 `0x1FFF8000`。
+- SBL 镜像由 PBL 下载到 `0x1FFF8000`；镜像起始为函数表头（`sbl_api_t`，见 sbl-build.md §3.1），不再是向量表。
 - `.data` 不设置 `AT >` 区域，初始化数据直接位于平坦 SBL 二进制镜像中（VMA=LMA）；`.bss` 为 `NOLOAD` 不写入 `.bin`，但会占用 SBL RAM 窗口，链接时总占用（`.text/.rodata/.data/.bss`）必须 <= 16 KB。
 - `.boot_mgr` `NOLOAD` 位于 `0x20000000`，不从 `.bin` 产生巨大空隙。
-- SBL 启动文件不写 `SCB->VTOR`：PBL 跳转前已设置 `VTOR = 0x1FFF8000`，SBL 必须保留。SBL 启动时重新执行 `boot_flash_mode_init()` 初始化时钟/CAN/时间/看门狗/Flash。
-- SBL 独立裁剪镜像不链接 `core/app_table.c`、`core/boot_jump.c`、`core/sbl_loader.c`、`core/aboot_app.c`；链接 `sbl/boot_table.c`、`sbl/sbl_main.c`、`core/boot_main.c`（仅刷写模式函数）、`core/boot_manager.c`、`core/boot_persist.c`、`core/crc32.c`、`core/flash_engine.c`、协议层与 S32K144 PAL。详见 [sbl-build.md](sbl-build.md)。
+- SBL 由 PBL 以函数指针调用，不跳转，不修改 `SCB->VTOR`；SBL 不初始化时钟与 CAN，刷写模式初始化由 PBL 完成（C3）。
+- SBL 独立镜像不链接 `protocol/*`（UDS/ISO-TP）、`core/app_table.c`、`core/boot_jump.c`、`core/sbl_loader.c`、`core/aboot_app.c`；链接 `sbl/sbl_api.c`、`sbl/boot_table.c`、`core/flash_engine.c`、`core/crc32.c`、`core/boot_persist.c`（保存/擦除）与 S32K144 Flash/中断/内存 PAL。详见 [sbl-build.md](sbl-build.md)。
 
-### 3.3 App 链接脚本：`aboot/examples/app/s32k144_app.ld`
+### 3.3 App 链接脚本（参考）：`amboot/app/platform/S32K144_App.ld`
 
 | 区域/符号 | 值 | 说明 |
 |---|---|---|

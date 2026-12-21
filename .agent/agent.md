@@ -3,11 +3,13 @@
 
 UDS_S32K144_Bootloader-masters是参考项目，不是代码改写范围
 
-> 当前工程目录：新实现位于 `aboot/`；原 `boot/` 原型已由 `aboot/` 完整替换并删除。参考项目 `UDS_S32K144_Bootloader-master/` 仅作只读参考保留。
+> 当前工程目录：新实现位于 `boot/`。参考项目 `UDS_S32K144_Bootloader-master/` 仅作只读参考保留。
 
 > 构建约定：统一使用 **CMake + GCC** 构建（主机测试使用 CTest，S32K144 交叉目标使用 `arm-none-eabi-gcc`）；不再维护独立 Makefile。SBL 必须作为独立裁剪镜像构建，详见第 12 节；刷写段表 BootTable 位于 SBL，详见 4.5 节；并行实现分工见第 13 节。
 
 # MCU Bootloader 软件架构规范（Agent 参考文档）
+
+> **架构基线（2026）**：PBL 持有全部 UDS 服务；SBL 只提供 Flash 驱动与 Flash 表，独立编译生成 BIN，由 PBL 下载到 RAM 后**调用**（不跳转、不接管通信）；App 工程为仓库根目录 `amboot/app`，不含刷写服务。以 `doc/architecture.md` §0 为准；与本文后续章节冲突时以 §0 为准。
 
 > 适用平台：S32K144 及同类 Cortex-M / RISC-V MCU。本文档定义分层边界、内存布局、核心数据结构与移植契约，供开发与代码生成 agent 直接引用。
 
@@ -482,10 +484,9 @@ aboot/
 ├── pbl/                   # PBL 启动文件与链接脚本
 ├── sbl/                   # SBL 入口、BootTable、启动文件与链接脚本
 │   ├── boot_table.c       # SBL 内嵌刷写段表（PBL 不链接）
-│   ├── sbl_main.c
+│   ├── sbl_api.c                # SBL 函数表（待实现）
 │   ├── startup_s32k144.S
 │   └── s32k144_sbl.ld
-├── examples/app/          # 示例 App 集成代码与链接脚本
 ├── tests/                 # 主机模拟测试（CTest）
 ├── CMakeLists.txt         # 主机测试 + S32K144 交叉目标（CMake + GCC）
 └── README.md
@@ -514,12 +515,12 @@ aboot/
 | 目标 | 必须包含 | 明确排除 |
 |---|---|---|
 | PBL（`ABOOT_PLATFORM_S32K144`，不定义 `ABOOT_TARGET_SBL`） | `core/app_table.c`、`core/boot_jump.c`、`core/boot_main.c`、`core/boot_manager.c`、`core/boot_persist.c`、`core/crc32.c`、`core/sbl_loader.c`、`protocol/*`、PAL | `core/flash_engine.c`、`sbl/boot_table.c`、`core/aboot_app.c` |
-| RAM SBL（`ABOOT_PLATFORM_S32K144` + `ABOOT_TARGET_SBL`） | `sbl/boot_table.c`、`sbl/sbl_main.c`、`core/boot_main.c`（仅刷写模式入口）、`core/boot_manager.c`、`core/boot_persist.c`、`core/crc32.c`、`core/flash_engine.c`、`protocol/*`、PAL | `core/app_table.c`、`core/boot_jump.c`、`core/sbl_loader.c`、`core/aboot_app.c` |
-| App（示例） | `examples/app/*`、`core/aboot_app.c`、`core/boot_manager.c`、`hal_system` PAL | 全部 bootloader 协议与刷写代码 |
+| RAM SBL（`ABOOT_PLATFORM_S32K144` + `ABOOT_TARGET_SBL`） | `sbl/boot_table.c`、`sbl/sbl_api.c`、`core/flash_engine.c`、`core/boot_persist.c`（保存/擦除）、`core/crc32.c`、Flash/中断/内存 PAL（不含 `protocol/*`） | `core/app_table.c`、`core/boot_jump.c`、`core/sbl_loader.c`、`core/aboot_app.c` |
+| App（`amboot/app`） | `core/aboot_app.c`、`core/boot_manager.c`、`hal_system` PAL | 全部 bootloader 协议与刷写代码（PBL/SBL 负责） |
 
 - 主机模拟测试同样区分 PBL/SBL 库：`test_uds_sbl` 使用裁剪后的 SBL 源码集合链接，确保 SBL 不依赖 PBL 专属符号。
 - SBL 链接窗口 `0x1FFF8000` 大小 16 KB；新增 SBL 模块后需检查 `.text + .rodata + .data + .bss` 不超过 16 KB。
-- CMake 目标：`arm-pbl`、`arm-sbl`、`arm-app`；主机测试由 CTest 执行。
+- CMake 目标：`arm-pbl`、`arm-sbl`；主机测试由 CTest 执行。App 工程位于 `amboot/app`。
 
 ---
 

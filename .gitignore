@@ -1,2 +1,10 @@
 **/build/
+**/Debug_FLASH/
+**/Release_FLASH/
 UDS_S32K144_Bootloader-master
+
+# Lauterbach t32mcp: local clone + build output + copied skills (not part of repo)
+.pi-t32mcp/
+# local MCP config (absolute paths of this machine)
+.pi/
+.pi**

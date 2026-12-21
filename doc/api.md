@@ -374,6 +374,12 @@ typedef struct {
 int hal_comm_init(void);
 int hal_comm_send(const hal_comm_frame_t *frame, uint32_t timeout_ms);
 int hal_comm_recv(hal_comm_frame_t *out, uint32_t timeout_ms);
+
+/* Identifier + payload-buffer interface (inline, built on the two calls above). */
+int hal_comm_send_raw(uint32_t id, bool extended,
+                      const uint8_t *data, uint8_t len, uint32_t timeout_ms);
+int hal_comm_recv_raw(uint32_t *id, bool *extended,
+                      uint8_t *data, uint8_t *len, uint32_t timeout_ms);
 ```
 
 | 接口 | 说明 |
@@ -381,6 +387,8 @@ int hal_comm_recv(hal_comm_frame_t *out, uint32_t timeout_ms);
 | `hal_comm_init()` | 初始化诊断传输（S32K144：FlexCAN0 轮询，500 kbps 经典 CAN） |
 | `hal_comm_send(frame, timeout_ms)` | 发送一帧；返回 0 成功，负值失败/超时 |
 | `hal_comm_recv(frame, timeout_ms)` | 接收一帧；`timeout_ms == 0` 时非阻塞立即返回，无帧返回负值；`>0` 时等待 |
+| `hal_comm_send_raw(id, extended, data, len, timeout_ms)` | 按 CAN ID 与数据缓冲区发送一帧（`len` 0..8，标准帧 ID ≤ 0x7FF，扩展帧 ID ≤ 0x1FFFFFFF）；返回 0 成功，-1 参数错误或失败 |
+| `hal_comm_recv_raw(&id, &extended, data, &len, timeout_ms)` | 接收一帧并返回 ID、帧格式、DLC 与数据；`data` 至少 8 字节；返回 0 表示收到帧，-1 表示超时或参数错误 |
 
 ### 3.5 时间与看门狗：`hal/hal_time.h`、`hal/hal_wdog.h`
 
@@ -570,4 +578,4 @@ void app_request_firmware_upgrade(void)
 }
 ```
 
-完整示例与链接脚本见 `aboot/examples/app/app_example.c`、`app_example.c` 对应的 `s32k144_app.ld` 与 `startup_s32k144.S`。
+App 参考实现见仓库根目录 `amboot/app`：`App_Main.c` 调用 `aboot_app_boot_confirm()`，`uds/Uds.c` 调用 `aboot_app_request_upgrade()`。
