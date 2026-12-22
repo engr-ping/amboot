@@ -17,11 +17,11 @@ static const BootTable_t s_boot_table = {
     0U,
     {
         /* APP0: highest priority */
-        { 0x00008000UL, 0x00028000UL, ABOOT_APP_VALID_MAGIC, 1U },
+        { 0x0000C000UL, 0x00028000UL, ABOOT_APP_VALID_MAGIC, 1U },
         /* APP1 */
-        { 0x00030000UL, 0x00028000UL, ABOOT_APP_VALID_MAGIC, 1U },
+        { 0x00034000UL, 0x00028000UL, ABOOT_APP_VALID_MAGIC, 1U },
         /* APP2 */
-        { 0x00058000UL, 0x00027000UL, ABOOT_APP_VALID_MAGIC, 1U },
+        { 0x0005C000UL, 0x00023000UL, ABOOT_APP_VALID_MAGIC, 1U },
         { 0U, 0U, 0U, 0U },
         { 0U, 0U, 0U, 0U },
         { 0U, 0U, 0U, 0U },

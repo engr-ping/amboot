@@ -25,6 +25,7 @@
 #include "aboot/compiler.h"
 
 #if ABOOT_IS_PBL
+hal_comm_frame_t frame;
 static bool s_app_table_checked;
 static bool s_app_table_ok;
 
@@ -86,11 +87,6 @@ void boot_flash_mode_init(void)
     (void)hal_flash_init();
     (void)hal_comm_init();
     hal_wdog_init();
-}
-hal_comm_frame_t frame;
-void boot_flash_mode_loop(void)
-{
-    static uint8_t s_tx_cnt = 0U;   /* first payload byte: CNT++ (wraps at 255) */
 
     boot_protocol_init();
     frame.id = ABOOT_CAN_RESPONSE_ID;
@@ -102,21 +98,76 @@ void boot_flash_mode_loop(void)
     frame.data[5] = 0x22;
     frame.data[6] = 0x33;
     frame.data[7] = 0x44;
-    for (;;) {
-        hal_wdog_feed();
-        boot_protocol_poll();
-        frame.data[0] = s_tx_cnt;
-        s_tx_cnt++;
-        //hal_comm_send(&frame,10);
-        hal_time_delay_ms(2);
+}
+
+/* One flash-mode tick: feed the watchdog, poll the protocol. */
+void boot_flash_mode_step(void)
+{
+    static uint8_t s_tx_cnt = 0U;   /* first payload byte: CNT++ (wraps at 255) */
+
+    hal_wdog_feed();
+    boot_protocol_poll();
+    frame.data[0] = s_tx_cnt;
+    s_tx_cnt++;
+    //hal_comm_send(&frame,10);
+}
+
+static aboot_boot_state_t s_state;
+static uint32_t s_window_ticks;
+static uint32_t s_app_index;
+static bool s_flash_started;
+
+static bool boot_flash_requested(void)
+{
+    uint32_t request = ABOOT_BOOT_REQ_NONE;
+
+    return boot_mgr_get_upgrade_request(&request) &&
+           (request == ABOOT_BOOT_REQ_UPGRADE);
+}
+
+void boot_main_init(void)
+{
+    s_state = ABOOT_BOOT_STATE_WINDOW;
+    s_window_ticks = 0U;
+    s_app_index = 0U;
+    s_flash_started = false;
+}
+
+aboot_boot_state_t boot_main_get_state(void)
+{
+    return s_state;
+}
+
+/* Window (ticks 1..ABOOT_BOOT_WINDOW_MS): a flash request goes straight to
+ * flash mode.  After the window the normal decision runs once: jump, or flash
+ * mode when no candidate is left. */
+void boot_main_step(void)
+{
+    if (s_state == ABOOT_BOOT_STATE_WINDOW) {
+        if (boot_flash_requested()) {
+            s_state = ABOOT_BOOT_STATE_FLASH;
+        } else if (s_window_ticks >= ABOOT_BOOT_WINDOW_MS) {
+            if (boot_decide(&s_app_index) == ABOOT_DECISION_JUMP) {
+                /* The jump never returns on success. */
+                (void)boot_jump_to_app(s_app_index);
+            }
+            s_state = ABOOT_BOOT_STATE_FLASH;
+        } else {
+            s_window_ticks++;
+        }
+    }
+
+    if (s_state == ABOOT_BOOT_STATE_FLASH) {
+        if (!s_flash_started) {
+            boot_flash_mode_init();
+            s_flash_started = true;
+        }
+        boot_flash_mode_step();
     }
 }
 
 void boot_main(void)
 {
-    uint32_t app_index = 0U;
-    aboot_boot_decision_t decision;
-
     if (!boot_mgr_is_valid()) {
 #if ABOOT_PERSIST_ENABLED
         (void)boot_persist_load();
@@ -125,18 +176,14 @@ void boot_main(void)
     boot_mgr_init_if_needed();
     hal_retention_prepare();
 
-    decision = boot_decide(&app_index);
-    if (decision == ABOOT_DECISION_JUMP) {
-        if (boot_jump_to_app(app_index) == 0) {
-            /* The jump never returns on success. */
-        }
-    }
-
-    boot_flash_mode_init();
-    boot_flash_mode_loop();
-
+    boot_main_init();
     for (;;) {
-        /* Defensive: boot_flash_mode_loop() never returns. */
+        boot_main_step();
+        if (boot_main_get_state() == ABOOT_BOOT_STATE_FLASH) {
+            hal_time_delay_ms(1U);     /* time base is up in flash mode */
+        } else {
+            hal_busy_delay_ms(1U);     /* core-only delay before flash mode */
+        }
     }
 }
 

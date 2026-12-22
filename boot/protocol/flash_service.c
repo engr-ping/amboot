@@ -60,6 +60,19 @@ static void download_clear(void)
     }
 }
 
+/* Programs one 8-byte phrase.  PBL: through the SBL function table; SBL:
+ * direct flash engine call. */
+static int dl_program_phrase(uint32_t addr, const uint8_t *data)
+{
+#if ABOOT_IS_PBL
+    const sbl_api_t *api = sbl_loader_api();
+
+    return ((api != 0) && (api->program_phrase(addr, data) == SBL_OK)) ? 0 : -1;
+#else
+    return flash_engine_program(addr, data, ABOOT_FLASH_WRITE_ALIGN);
+#endif
+}
+
 void flash_service_init(void)
 {
     download_clear();
@@ -104,11 +117,24 @@ flash_service_result_t flash_service_check_download(uint32_t addr,
     }
 
 #if ABOOT_IS_PBL
-    (void)slot_index;
-    if ((addr == ABOOT_SBL_BASE) &&
-        (len >= 8U) &&
-        (len <= ABOOT_SBL_SIZE)) {
-        result = FLASH_SERVICE_OK;
+    if (addr == ABOOT_SBL_BASE) {
+        if ((len >= 8U) && (len <= ABOOT_SBL_SIZE)) {
+            result = FLASH_SERVICE_OK;
+        }
+    } else {
+        /* Application segment: the SBL table decides the segment. */
+        const sbl_api_t *api = sbl_loader_api();
+        int32_t seg;
+
+        if (api != 0) {
+            seg = api->table_query(addr, len);
+            if (seg >= 0) {
+                if (slot_index != 0) {
+                    *slot_index = (uint32_t)seg;
+                }
+                result = FLASH_SERVICE_OK;
+            }
+        }
     }
 #else
     {
@@ -147,16 +173,26 @@ flash_service_result_t flash_service_begin_download(uint32_t addr,
     }
 
     download_clear();
-    s_dl.target_is_sbl_ram = (ABOOT_IS_PBL != 0);
+    s_dl.target_is_sbl_ram = ((ABOOT_IS_PBL != 0) && (addr == ABOOT_SBL_BASE));
     s_dl.addr = addr;
     s_dl.len = len;
     s_dl.app_index = slot_index;
 
 #if ABOOT_IS_PBL
-    (void)erase;
-    if (sbl_loader_begin(len) != 0) {
-        download_clear();
-        return FLASH_SERVICE_ERR_PARAM;
+    if (s_dl.target_is_sbl_ram) {
+        if (sbl_loader_begin(len) != 0) {
+            download_clear();
+            return FLASH_SERVICE_ERR_PARAM;
+        }
+    } else if (erase) {
+        const sbl_api_t *api = sbl_loader_api();
+
+        if ((api == 0) || (api->erase_segment(slot_index) != SBL_OK)) {
+            download_clear();
+            return FLASH_SERVICE_ERR_FLASH;
+        }
+    } else {
+        /* No erase requested: the segment is programmed as is. */
     }
 #else
     if (erase) {
@@ -196,11 +232,13 @@ flash_service_result_t flash_service_transfer(uint8_t bsc,
     }
 
 #if ABOOT_IS_PBL
-    if (sbl_loader_write(s_dl.received, data, len) != 0) {
-        s_dl.state = (uint8_t)DOWNLOAD_STATE_IDLE;
-        return FLASH_SERVICE_ERR_FLASH;
-    }
-#else
+    if (s_dl.target_is_sbl_ram) {
+        if (sbl_loader_write(s_dl.received, data, len) != 0) {
+            s_dl.state = (uint8_t)DOWNLOAD_STATE_IDLE;
+            return FLASH_SERVICE_ERR_FLASH;
+        }
+    } else
+#endif
     {
         uint32_t pos = 0U;
 
@@ -220,9 +258,7 @@ flash_service_result_t flash_service_transfer(uint8_t bsc,
             pos += chunk;
 
             if (s_dl.stash_len == ABOOT_FLASH_WRITE_ALIGN) {
-                if (flash_engine_program(s_dl.addr + s_dl.written,
-                                         s_dl.stash,
-                                         ABOOT_FLASH_WRITE_ALIGN) != 0) {
+                if (dl_program_phrase(s_dl.addr + s_dl.written, s_dl.stash) != 0) {
                     result = FLASH_SERVICE_ERR_FLASH;
                     s_dl.state = (uint8_t)DOWNLOAD_STATE_IDLE;
                 } else {
@@ -232,7 +268,6 @@ flash_service_result_t flash_service_transfer(uint8_t bsc,
             }
         }
     }
-#endif
 
     if (result == FLASH_SERVICE_OK) {
         s_dl.crc = crc32_update(s_dl.crc, data, len);
@@ -276,11 +311,13 @@ flash_service_result_t flash_service_transfer_exit(const uint8_t *crc,
     }
 
 #if ABOOT_IS_PBL
-    if (sbl_loader_validate(final_crc, true) != 0) {
-        s_dl.state = (uint8_t)DOWNLOAD_STATE_IDLE;
-        return FLASH_SERVICE_ERR_FLASH;
-    }
-#else
+    if (s_dl.target_is_sbl_ram) {
+        if (sbl_loader_validate(final_crc, true) != 0) {
+            s_dl.state = (uint8_t)DOWNLOAD_STATE_IDLE;
+            return FLASH_SERVICE_ERR_FLASH;
+        }
+    } else
+#endif
     if (s_dl.stash_len > 0U) {
         uint8_t tail[ABOOT_FLASH_WRITE_ALIGN];
         uint32_t i;
@@ -289,16 +326,13 @@ flash_service_result_t flash_service_transfer_exit(const uint8_t *crc,
             tail[i] = (i < s_dl.stash_len) ? s_dl.stash[i] : 0xFFU;
         }
 
-        if (flash_engine_program(s_dl.addr + s_dl.written,
-                                 tail,
-                                 ABOOT_FLASH_WRITE_ALIGN) != 0) {
+        if (dl_program_phrase(s_dl.addr + s_dl.written, tail) != 0) {
             s_dl.state = (uint8_t)DOWNLOAD_STATE_IDLE;
             return FLASH_SERVICE_ERR_FLASH;
         }
         s_dl.written += ABOOT_FLASH_WRITE_ALIGN;
         s_dl.stash_len = 0U;
     }
-#endif
 
     if (result == FLASH_SERVICE_OK) {
         s_dl.final_crc = final_crc;
@@ -333,8 +367,19 @@ flash_service_result_t flash_service_finalize(const uint8_t *crc,
     }
 
 #if ABOOT_IS_PBL
-    if (sbl_loader_validate(s_dl.final_crc, true) != 0) {
-        return FLASH_SERVICE_ERR_FLASH;
+    if (s_dl.target_is_sbl_ram) {
+        if (sbl_loader_validate(s_dl.final_crc, true) != 0) {
+            return FLASH_SERVICE_ERR_FLASH;
+        }
+    } else {
+        const sbl_api_t *api = sbl_loader_api();
+
+        if ((api == 0) || (api->mark_app_valid(s_dl.app_index) != SBL_OK)) {
+            return FLASH_SERVICE_ERR_FLASH;
+        }
+        boot_mgr_clear_upgrade_request();
+        boot_mgr_reset_attempts();
+        s_dl.state = (uint8_t)DOWNLOAD_STATE_IDLE;
     }
 #else
     {

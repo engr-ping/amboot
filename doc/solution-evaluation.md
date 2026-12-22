@@ -122,7 +122,7 @@
 
 **选项 2：轮询（采用）**
 
-- `isotp_poll()` 非阻塞读取 CAN 帧；`isotp_send()` 阻塞发送并等待 FC；`boot_flash_mode_loop()` 循环 `hal_wdog_feed()` + `boot_protocol_poll()`；`hal_irq_init()` 保留但轮询平台可实现为空。
+- `isotp_poll()` 非阻塞读取 CAN 帧；`isotp_send()` 阻塞发送并等待 FC；`boot_main_step()` 的 FLASH 状态每 tick 执行 `hal_wdog_feed()` + `boot_protocol_poll()`；`hal_irq_init()` 保留但轮询平台可实现为空。
 - 优点：正常路径完全无 NVIC/中断配置（C2/C3 更易验证）；时序确定，无并发数据结构；移植只需实现简单收发 FIFO；主机模拟可用队列直接注入/弹出帧。
 - 缺点与风险：
   - 阻塞发送期间无法处理其他请求/喂狗；对 4096 字节响应或大批量传输，需确保看门狗超时足够或在发送循环中喂狗。缓解：SBL/PBL 响应长度有限、`isotp_send` 超时受控，主循环喂狗；必要时在通信等待中插入 `hal_wdog_feed()`。

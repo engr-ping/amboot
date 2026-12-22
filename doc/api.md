@@ -54,11 +54,11 @@
 | `ABOOT_FLASH_BASE/SIZE` | `0x00000000` / `0x80000` | 512 KB P-Flash |
 | `ABOOT_FLASH_SECTOR_SIZE` | `0x1000` | 4 KB 扇区 |
 | `ABOOT_FLASH_WRITE_ALIGN` | `8` | 8 字节短语编程 |
-| `ABOOT_PBL_BASE/SIZE` | `0x00000000` / `0x8000` | PBL 32 KB |
+| `ABOOT_PBL_BASE/SIZE` | `0x00000000` / `0xC000` | PBL 48 KB |
 | `ABOOT_APP_COUNT` | `3` | APP0/APP1/APP2 |
-| `ABOOT_APP0_BASE/SIZE` | `0x8000` / `0x28000` | APP0 160 KB |
-| `ABOOT_APP1_BASE/SIZE` | `0x30000` / `0x28000` | APP1 160 KB |
-| `ABOOT_APP2_BASE/SIZE` | `0x58000` / `0x27000` | APP2 156 KB |
+| `ABOOT_APP0_BASE/SIZE` | `0xC000` / `0x28000` | APP0 160 KB |
+| `ABOOT_APP1_BASE/SIZE` | `0x34000` / `0x28000` | APP1 160 KB |
+| `ABOOT_APP2_BASE/SIZE` | `0x5C000` / `0x23000` | APP2 140 KB |
 | `ABOOT_PERSIST_ADDR/SIZE` | `0x7F000` / `0x1000` | 持久化扇区 |
 | `ABOOT_BOOT_MGR_ADDR/SIZE` | `0x20000000` / `64` | BootManager 共享区 |
 | `ABOOT_RAM_L_BASE/SIZE` | `0x1FFF8000` / `0x8000` | SRAM_L 32 KB |
@@ -81,7 +81,10 @@ typedef enum {
 aboot_boot_decision_t boot_decide(uint32_t *app_index);
 void boot_main(void);
 void boot_flash_mode_init(void);
-void boot_flash_mode_loop(void);
+void boot_main_init(void);
+void boot_main_step(void);
+aboot_boot_state_t boot_main_get_state(void);
+void boot_flash_mode_step(void);
 ```
 
 | 接口 | 说明 |
@@ -89,7 +92,8 @@ void boot_flash_mode_loop(void);
 | `boot_decide(uint32_t *app_index)` | PBL 专用纯决策函数：检查升级请求、遍历 App 候选表、更新 `attempt_count` / `active_app_index`；返回 `ABOOT_DECISION_JUMP` 时写入选中的 `*app_index`，返回 `ABOOT_DECISION_FLASH` 表示进入刷写模式。不执行跳转 |
 | `boot_main(void)` | PBL 完整启动流程：检查/初始化 BootManager、调用 `hal_retention_prepare()`、决策跳转 App 或进入刷写模式；成功跳转/进入刷写循环后不返回。仅 PBL 编译 |
 | `boot_flash_mode_init(void)` | 唯一外设初始化集中点：时钟、引脚、时间、中断、Flash、CAN、看门狗初始化；PBL/SBL 共用 |
-| `boot_flash_mode_loop(void)` | 初始化协议并循环喂狗 + 协议轮询，不返回 |
+| `boot_main_step(void)` | 状态机一次 tick：窗口内检查升级标志，窗口结束决策并跳转，或进入刷写模式后每 tick 喂狗与协议轮询 |
+| `boot_flash_mode_step(void)` | 刷写模式单 tick：喂狗并执行协议轮询 |
 
 ### 2.2 App 跳转：`aboot/boot_jump.h`
 
@@ -289,7 +293,7 @@ App 集成要求：
 
 1. 链接 `core/boot_manager.c`、`core/aboot_app.c` 以及平台 `hal_system`（提供 `hal_dmb()`）。
 2. 链接脚本必须声明与 PBL 完全一致的 `BOOT_MGR` 区域（`0x20000000`，64 B），以 `.boot_mgr (NOLOAD)` 承载 `g_boot_mgr`，从 `.bss`/栈排除。
-3. App 启动文件必须把 `SCB->VTOR` 设置为自身槽位基址（例如 APP0 `0x00008000`），禁止写 0 后不恢复。
+3. App 启动文件必须把 `SCB->VTOR` 设置为自身槽位基址（例如 APP0 `0x0000C000`），禁止写 0 后不恢复。
 4. App 不得擦写 Flash/持久化扇区；只通过 BootManager 请求升级后复位。
 
 ---

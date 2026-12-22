@@ -14,7 +14,7 @@
 
 | 组件 | 运行位置 | 负责 | 不负责 |
 |---|---|---|---|
-| **PBL** | P-Flash `0x00000000`，常驻，32 KB | 上电决策与 App 候选选择、跳转；**全部 UDS 服务**（`0x10`、`0x11`、`0x22`、`0x27`、`0x31`、`0x34`、`0x36`、`0x37`、`0x3E`）与 ISO-TP 传输；把 SBL 镜像下载到 RAM 并校验后**调用** SBL；`app_table`、BootManager | 不直接擦写或编程 Flash；不链接 Flash 驱动；不持有刷写段表 |
+| **PBL** | P-Flash `0x00000000`，常驻，48 KB | 上电决策与 App 候选选择、跳转；**全部 UDS 服务**（`0x10`、`0x11`、`0x22`、`0x27`、`0x31`、`0x34`、`0x36`、`0x37`、`0x3E`）与 ISO-TP 传输；把 SBL 镜像下载到 RAM 并校验后**调用** SBL；`app_table`、BootManager | 不直接擦写或编程 Flash；不链接 Flash 驱动；不持有刷写段表 |
 | **SBL** | 由 PBL 下载到 SRAM_L `0x1FFF8000`，最大 16 KB，PBL 以函数表调用 | **Flash 驱动**：段擦除、8 字节短语编程、回读校验、写 App 有效标记；**Flash 表**：BootTable（允许擦写的段、段边界、段有效魔数）；可选持久化镜像保存 | 不实现 UDS，不处理 ISO-TP，不直接驱动 CAN；不做启动决策；不跳转 App；不接管通信 |
 | **App** | APP0/APP1/APP2 槽位（P-Flash） | 业务功能与应用层诊断（如 `0x22`、`0x3E`）；启动稳定 1 s 后 `aboot_app_boot_confirm()`；收到升级请求后 `aboot_app_request_upgrade()` 并软复位 | 不实现刷写服务（`0x34`、`0x36`、`0x37`，以及 `0x31` 的 `FF00`/`FF01`/`FF02`）；不擦写 Flash；不写持久化扇区 |
 
@@ -36,9 +36,9 @@
 
 | 镜像 | 源工程 / CMake 目标 | 输出 | 链接地址 | 约束 |
 |---|---|---|---|---|
-| PBL | `aboot/s32ds/aboot_pbl`，`arm-pbl` | `aboot-pbl.elf`、`.bin` | Flash `0x0`，32 KB | 代码 + FCF（`0x400`）≤ 32 KB |
+| PBL | `aboot/s32ds/aboot_pbl`，`arm-pbl` | `aboot-pbl.elf`、`.bin` | Flash `0x0`，48 KB | 代码 + FCF（`0x400`）≤ 48 KB |
 | SBL | `aboot/s32ds/aboot_sbl`，`arm-sbl` | `aboot-sbl.elf`、`.bin`（**独立 BIN**） | RAM `0x1FFF8000`，16 KB | text + data + bss ≤ 16 KB；无 UDS、无 CAN 协议栈 |
-| App | `amboot/app`（独立工程，通过 `../aboot` 链接 `core/boot_manager.c`、`core/aboot_app.c`） | App 镜像（按槽位） | APP0 `0x8000` 起 | 按槽位大小；App 不包含刷写服务 |
+| App | `amboot/app`（独立工程，通过 `../aboot` 链接 `core/boot_manager.c`、`core/aboot_app.c`） | App 镜像（按槽位） | APP0 `0xC000` 起 | 按槽位大小；App 不包含刷写服务 |
 
 - SBL 独立编译，独立生成 `.bin`；PBL 不内嵌 SBL 镜像。
 - SBL 镜像由上位机经 PBL 的 `0x34`、`0x36`、`0x37` 下载到 `0x1FFF8000`，随后 PBL 执行 `0x31 FF01` 校验。
@@ -117,7 +117,7 @@
 
 | 层 | 模块/文件 | 职责 |
 |---|---|---|
-| L3 | `core/boot_main.c` | `boot_decide()` 纯决策：判断升级请求、选择候选、更新计数与当前 App；`boot_main()` 总入口；`boot_flash_mode_init()`/`boot_flash_mode_loop()` 刷写入口；弱定义 `boot_protocol_init/poll` 便于无协议单元测试 |
+| L3 | `core/boot_main.c` | `boot_decide()` 纯决策：判断升级请求、选择候选、更新计数与当前 App；`boot_main()` 总入口；`boot_main_step()` 状态机；`boot_flash_mode_init()`/`boot_flash_mode_step()` 刷写入口；弱定义 `boot_protocol_init/poll` 便于无协议单元测试 |
 | L3 | `core/boot_manager.c` | 定义 `.boot_mgr` 段中的 `g_boot_mgr`；成对读写（反码优先 + DMB）；结构体有效性与逐字段修复；升级请求/当前 App/尝试计数访问 |
 | L3 | `core/app_table.c` | PBL 专用：静态 `g_app_table`（优先级顺序）；初始化校验（4 KB 对齐、范围、不与 PBL/持久化扇区重叠、槽位互不重叠）；签名与向量表校验；候选选择；RAM 耗尽位图 |
 | L3/SBL | `sbl/boot_table.c` | SBL 专用：内嵌 `BootTable`，定义 SBL 允许擦写的 Flash 段；提供表有效性、条目查找和地址范围匹配；PBL 不链接该文件 |
@@ -146,10 +146,10 @@
 
 | 区域 | 起始地址 | 大小 | 说明 |
 |---|---|---|---|
-| PBL | `0x00000000` | 32 KB（`0x8000`） | 含初始向量表；复位向量指向 PBL 入口；首个 4 KB 扇区永不被运行期擦除 |
-| APP0 | `0x00008000` | 160 KB（`0x28000`） | 优先级最高；4 KB 对齐 |
-| APP1 | `0x00030000` | 160 KB（`0x28000`） | 次优先级 |
-| APP2 | `0x00058000` | 156 KB（`0x27000`） | 最低优先级 |
+| PBL | `0x00000000` | 48 KB（`0xC000`） | 含初始向量表；复位向量指向 PBL 入口；首个 4 KB 扇区永不被运行期擦除 |
+| APP0 | `0x0000C000` | 160 KB（`0x28000`） | 优先级最高；4 KB 对齐 |
+| APP1 | `0x00034000` | 160 KB（`0x28000`） | 次优先级 |
+| APP2 | `0x0005C000` | 140 KB（`0x23000`） | 最低优先级 |
 | 持久化扇区（可选） | `0x0007F000` | 4 KB（`0x1000`） | 仅当 `ABOOT_PERSIST_ENABLED=1` 时使用，归属 `boot_persist.c` |
 | P-Flash 末尾 | `0x00080000` | — | 512 KB 总容量 |
 
@@ -177,7 +177,7 @@
 PBL 与每个 App 的链接脚本**必须**同时满足：
 
 1. **共享区保留**：声明相同的 `BOOT_MGR` 内存区域（ORIGIN `0x20000000`，LENGTH `64`），并把 `g_boot_mgr` 放入 `NOLOAD` 的 `.boot_mgr` 段；该区域必须从 `.bss`、`.data`、栈和堆中排除，且 PBL 与 App 都不对其进行启动清零。
-2. **各自 Flash 起点**：PBL 的 `FLASH ORIGIN = ABOOT_PBL_BASE (0x00000000)`；App N 的 `FLASH ORIGIN = APP_N_BASE`（如 `0x8000`/`0x30000`/`0x58000`）。
+2. **各自 Flash 起点**：PBL 的 `FLASH ORIGIN = ABOOT_PBL_BASE (0x00000000)`；App N 的 `FLASH ORIGIN = APP_N_BASE`（如 `0xC000`/`0x34000`/`0x5C000`）。
 3. **启动文件 VTOR 约定**：
    - PBL 启动文件**不得改写 `SCB->VTOR`**，也不得在清零后不恢复；复位默认 VTOR=0 即 PBL 向量表基址。
    - App 启动文件应把 `SCB->VTOR` 设置为自身槽位基址 `APP_N_BASE`，随后执行 `DSB/ISB`，确保中断向量跳转到 App 自己的向量表。
@@ -361,21 +361,24 @@ boot_decide():
 ```text
 boot_main()
   │
-  ├─ if !boot_mgr_is_valid():
-  │      if ABOOT_PERSIST_ENABLED: boot_persist_load()   # 仅 Flash 读，可选
+  ├─ if !boot_mgr_is_valid():  if ABOOT_PERSIST_ENABLED: boot_persist_load()
+  ├─ boot_mgr_init_if_needed(); hal_retention_prepare()
   │
-  ├─ boot_mgr_init_if_needed()                           # 初始化或修复共享区
-  ├─ hal_retention_prepare()                             # 唯一允许的“非核心寄存器”调用
-  │
-  ├─ boot_decide(&app_index)
-  │     ├─ app_table_init() 失败 ──────────────────────► FLASH
-  │     ├─ upgrade_request == UPGRADE ─────────────────► FLASH
-  │     ├─ 候选循环：全部耗尽/无效 ────────────────────► FLASH
-  │     └─ 选中候选：attempt_count+1, active_app_index ─► JUMP
-  │
-  ├─ JUMP: boot_jump_to_app(app_index)                   # 不再返回；失败则落入刷写模式
-  │
-  └─ FLASH: boot_flash_mode_init(); boot_flash_mode_loop(); forever
+  └─ for (;;) {                                          # 1 ms 主循环
+        boot_main_step();                                # 状态机，一次一个 tick
+        delay 1 ms:  WINDOW → hal_busy_delay_ms(1)（DWT 忙等，无外设）
+                     FLASH  → hal_time_delay_ms(1)
+     }
+
+boot_main_step()
+  ├─ WINDOW（tick 1..ABOOT_BOOT_WINDOW_MS，默认 20）
+  │     upgrade_request == UPGRADE ─────────────────────► FLASH（不计次数）
+  │     每 tick 计数，不做决策
+  ├─ WINDOW 结束后执行一次 boot_decide()
+  │     ├─ app_table_init() 失败 / 无候选 ─────────────► FLASH
+  │     └─ 选中候选：attempt_count+1, active_app_index ─► boot_jump_to_app()（不返回）；失败 ─► FLASH
+  └─ FLASH：首次进入调用 boot_flash_mode_init()（唯一外设初始化点）；
+            之后每 tick 调用 boot_flash_mode_step()（喂狗 + 协议轮询）
 ```
 
 ### 6.2 正常路径允许的操作
@@ -424,7 +427,7 @@ boot_main()
 | 6 | `hal_wdog_init()` | 按需启动/配置看门狗（由 `ABOOT_WDOG_ENABLE` 控制；默认仅保持不启用并安全喂狗） |
 | 7 | `hal_flash_init()` | 初始化 Flash 控制器/驱动，为协议层后续擦写做准备 |
 
-随后进入 `boot_flash_mode_loop()`：调用 `boot_protocol_init()`，循环喂狗（`hal_wdog_feed()`）并执行 `boot_protocol_poll()`，永不返回。任何新增外设访问必须放在该初始化点之后；禁止在阶段 1 引入外设依赖。
+随后由状态机进入 FLASH 状态：`boot_flash_mode_init()` 中调用 `boot_protocol_init()`，之后每 tick 执行 `boot_flash_mode_step()`（喂狗 `hal_wdog_feed()` 并执行 `boot_protocol_poll()`）。任何新增外设访问必须放在该初始化点之后；禁止在阶段 1 引入外设依赖。
 
 ---
 
@@ -464,7 +467,7 @@ SBL 是运行在 SRAM_L `0x1FFF8000`、最大 16 KB 的 Flash 服务例程。PBL
    - 状态为 `READY`，`received == size`；可选 CRC 一致；
    - 读取 §9.2 的函数表头：`magic == ABOOT_SBL_API_MAGIC`、`version == ABOOT_SBL_API_VERSION`、`image_size` 与下载长度一致；各函数指针位于 `[ABOOT_SBL_BASE, ABOOT_SBL_BASE + size)` 且为 Thumb 地址；
    - 通过 → 状态 `LOADED`（SBL 可调用）；失败 → 负响应，可重新下载；`sbl_loader_abort()` 回到 IDLE。
-4. 校验通过后**不跳转**。之后 PBL 的全部 Flash 操作经 `sbl_api_t` 调用。
+4. 校验通过后**不跳转**。PBL 经 `sbl_loader_api()` 使用函数表：首次使用时惰性调用一次 `init()`，之后 PBL 的 App 段擦除/编程/有效标记（0x34/0x36/0x31 FF01）全部经 `sbl_api_t` 完成；`0x34` 的地址校验调用 `table_query()`，且只接受段起始地址。
 
 ### 9.2 SBL 函数表（调用接口）
 
@@ -477,6 +480,7 @@ typedef struct {
     uint32_t image_size;     /* SBL 镜像字节数（须与 PBL 下载长度一致） */
     uint32_t reserved;
     /* 函数指针，返回 sbl_status_t（0 = 成功，负值 = 错误） */
+    int32_t (*init)(void);                                         /* PBL 校验后调用一次：清 .bss，初始化 Flash 驱动 */
     int32_t (*erase_segment)(uint32_t seg_index);                  /* 按 BootTable 段擦除 */
     int32_t (*program_phrase)(uint32_t addr, const uint8_t *data8);/* 编程 8 字节短语 */
     int32_t (*table_query)(uint32_t addr, uint32_t len);           /* 返回段索引（>=0）或负错误 */

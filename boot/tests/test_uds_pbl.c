@@ -279,6 +279,11 @@ static int test_pbl_download_and_jump(void)
     req_len = build_request_download(0x00U, 0x44U, 0x20000000UL,
                                      64UL, req);
     TEST_CHECK(uds_test_expect_nrc(req, req_len, 0x34U, 0x31U) == 0);
+    /* App segments are resolved by the SBL table; without a loaded SBL the
+     * PBL has no table, so the address is out of range. */
+    req_len = build_request_download(0x00U, 0x44U, ABOOT_APP0_BASE,
+                                     64UL, req);
+    TEST_CHECK(uds_test_expect_nrc(req, req_len, 0x34U, 0x31U) == 0);
     req_len = build_request_download(0x00U, 0x44U, ABOOT_SBL_BASE + 8UL,
                                      64UL, req);
     TEST_CHECK(uds_test_expect_nrc(req, req_len, 0x34U, 0x31U) == 0);

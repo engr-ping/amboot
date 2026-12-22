@@ -62,7 +62,6 @@
 
 typedef enum {
     UDS_ACTION_NONE = 0,
-    UDS_ACTION_JUMP_SBL,
     UDS_ACTION_RESET
 } uds_deferred_action_t;
 
@@ -519,9 +518,6 @@ static void uds_routine_control(const uint8_t *req, uint32_t len)
             uds_send_nrc(UDS_SID_ROUTINE, UDS_NRC_CONDITIONS_NOT_CORRECT);
             return;
         }
-#if ABOOT_IS_PBL
-        s_deferred_action = (uint8_t)UDS_ACTION_JUMP_SBL;
-#endif
     } else if (rid == UDS_ROUTINE_PRECHECK) {
         /* 0x0203: no state change; preconditions reported as met. */
     } else {
@@ -773,11 +769,7 @@ static void uds_execute_deferred(void)
 
     s_deferred_action = (uint8_t)UDS_ACTION_NONE;
 
-    if (action == (uint8_t)UDS_ACTION_JUMP_SBL) {
-#if ABOOT_IS_PBL
-        sbl_loader_jump();
-#endif
-    } else if (action == (uint8_t)UDS_ACTION_RESET) {
+    if (action == (uint8_t)UDS_ACTION_RESET) {
 #if !ABOOT_IS_PBL
 #if ABOOT_PERSIST_ENABLED
         (void)boot_persist_save();

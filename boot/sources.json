@@ -104,7 +104,7 @@
     "pbl_ld": "pbl/s32k144_pbl.ld",
 
     "sbl_core": [
-      "sbl/sbl_main.c", "sbl/boot_table.c", "core/boot_main.c", "core/boot_manager.c",
+      "sbl/sbl_api.c", "sbl/boot_table.c", "core/boot_manager.c",
       "core/boot_persist.c", "core/crc32.c", "core/flash_engine.c"
     ],
     "sbl_mcal": [
@@ -116,7 +116,6 @@
     "sbl_config": [
       "hal/s32ds/Can_S32K144/generate/src/Ftfc_Fls_Ip_PBcfg.c"
     ],
-    "sbl_startup": "sbl/startup_s32k144.S",
     "sbl_ld": "sbl/s32k144_sbl.ld"
   }
 }

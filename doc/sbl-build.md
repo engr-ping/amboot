@@ -14,9 +14,9 @@
 相关文件：
 
 - `aboot/CMakeLists.txt`：CMake + GCC/ARM 工具链构建定义（`arm-sbl` 目标）
-- `aboot/sbl/sbl_api.c`：SBL 函数表与调用入口（目标结构，待实现）
+- `aboot/sbl/sbl_api.c`：SBL 函数表（镜像起始，含 `init`）
 - `aboot/sbl/boot_table.c`：SBL 内嵌 BootTable
-- `aboot/sbl/s32k144_sbl.ld`、`aboot/sbl/startup_s32k144.S`：SBL 链接脚本与启动文件
+- `aboot/sbl/s32k144_sbl.ld`：SBL 链接脚本（无向量表、无 Reset、无 main）
 - `aboot/s32ds/aboot_sbl/`：SBL 的 S32DS 工程（链接同一套源码）
 
 ---

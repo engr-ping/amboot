@@ -26,6 +26,17 @@
 #define ABOOT_BOOT_REQ_UPGRADE_INV       (ABOOT_BOOT_REQ_UPGRADE ^ 0xFFFFFFFFUL)
 
 #define ABOOT_BOOT_MAX_ATTEMPTS          3U
+
+/* PBL start-up window: the upgrade flag is checked every 1 ms tick for this
+ * many ticks before the normal boot decision.  The window uses only a busy
+ * wait on the core cycle counter (no peripheral).  The clock at reset is
+ * SIRC 8 MHz; it is used to convert 1 ms into cycles. */
+#ifndef ABOOT_BOOT_WINDOW_MS
+#define ABOOT_BOOT_WINDOW_MS             20U
+#endif
+#ifndef ABOOT_BOOT_RESET_CLOCK_HZ
+#define ABOOT_BOOT_RESET_CLOCK_HZ        8000000UL
+#endif
 #define ABOOT_BOOT_MGR_INVALID_APP       0xFFFFFFFFUL
 #define ABOOT_BOOT_MGR_SIZE              64U
 #define ABOOT_MAX_APPS                   8U

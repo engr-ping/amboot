@@ -38,6 +38,8 @@ uint32_t sim_get_time_init_count(void);
 
 /* Simulated time. */
 void sim_time_advance(uint32_t ms);
+/* Total busy-wait milliseconds requested by hal_busy_delay_ms(). */
+uint32_t sim_get_busy_delay_ms(void);
 
 /* Simulated CAN. */
 void sim_can_reset(void);

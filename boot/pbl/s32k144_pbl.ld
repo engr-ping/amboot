@@ -2,7 +2,7 @@
  * aboot - S32K144 PBL (Primary Boot Loader) linker script.
  *
  * Memory layout:
- *   FLASH    0x00000000 .. 0x00007FFF  (32 KB PBL, first 4 KB sector untouched)
+ *   FLASH    0x00000000 .. 0x0000BFFF  (48 KB PBL, first 4 KB sector untouched)
  *   BOOT_MGR 0x20000000 .. 0x2000003F  (64 B shared retention area, NOLOAD)
  *   RAM      0x20000040 .. 0x20007FFF  (SRAM_U after BootManager, stack top 0x20008000)
  *
@@ -13,7 +13,7 @@ ENTRY(Reset_Handler)
 
 MEMORY
 {
-    FLASH    (rx)  : ORIGIN = 0x00000000, LENGTH = 0x00008000
+    FLASH    (rx)  : ORIGIN = 0x00000000, LENGTH = 0x0000C000
     RAM      (rwx) : ORIGIN = 0x20000040, LENGTH = 0x00007FC0
     BOOT_MGR (rw)  : ORIGIN = 0x20000000, LENGTH = 0x00000040
 }

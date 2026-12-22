@@ -49,6 +49,8 @@ int main(void)
         uint32_t i0 = sim_get_irq_init_count();
         uint32_t t0 = sim_get_time_init_count();
 
+        uint32_t busy0 = sim_get_busy_delay_ms();
+
         s_hook_pc = 0U;
         s_hook_reset = true;
         if (setjmp(s_jmp) == 0) {
@@ -58,6 +60,8 @@ int main(void)
 
         TEST_CHECK(!s_hook_reset);
         TEST_CHECK(s_hook_pc == desc0->base_addr + 0x101UL);
+        /* The window is ABOOT_BOOT_WINDOW_MS busy-wait ticks long. */
+        TEST_CHECK(sim_get_busy_delay_ms() == busy0 + ABOOT_BOOT_WINDOW_MS);
         TEST_CHECK(sim_get_last_vtor() == desc0->base_addr);
         TEST_CHECK(sim_get_last_msp() == 0x20008000UL);
         TEST_CHECK(boot_mgr_get_attempt_count(&value) && value == 1U);
@@ -81,6 +85,53 @@ int main(void)
     /* Upgrade request enters flash mode without touching app attempts. */
     TEST_CHECK(boot_decide(&index) == ABOOT_DECISION_FLASH);
     TEST_CHECK(boot_mgr_get_attempt_count(&value) && value == 0U);
+
+    /* State machine: no request during the window, so the decision is taken
+     * on the tick after ABOOT_BOOT_WINDOW_MS window ticks. */
+    {
+        uint32_t i;
+
+        app_table_reset_exhausted();
+        boot_mgr_init();
+        test_install_app(0U);
+        boot_main_init();
+        for (i = 0U; i < ABOOT_BOOT_WINDOW_MS; i++) {
+            boot_main_step();
+            TEST_CHECK(boot_main_get_state() == ABOOT_BOOT_STATE_WINDOW);
+        }
+        TEST_CHECK(boot_mgr_get_attempt_count(&value) && value == 0U);
+
+        s_hook_pc = 0U;
+        s_hook_reset = true;
+        if (setjmp(s_jmp) == 0) {
+            boot_main_step();          /* decision: jump to APP0 */
+            TEST_CHECK(0);
+        }
+        TEST_CHECK(!s_hook_reset);
+        TEST_CHECK(s_hook_pc == desc0->base_addr + 0x101UL);
+        TEST_CHECK(boot_mgr_get_attempt_count(&value) && value == 1U);
+    }
+
+    /* An upgrade request seen inside the window enters flash mode at once,
+     * without counting an application attempt. */
+    {
+        uint32_t c0;
+        uint32_t t0;
+
+        app_table_reset_exhausted();
+        boot_mgr_init();
+        test_install_app(0U);
+        boot_main_init();
+        boot_main_step();
+        TEST_CHECK(boot_mgr_set_upgrade_request(ABOOT_BOOT_REQ_UPGRADE));
+        c0 = sim_get_clock_init_count();
+        t0 = sim_get_time_init_count();
+        boot_main_step();
+        TEST_CHECK(boot_main_get_state() == ABOOT_BOOT_STATE_FLASH);
+        TEST_CHECK(sim_get_clock_init_count() == c0 + 1U);
+        TEST_CHECK(sim_get_time_init_count() == t0 + 1U);
+        TEST_CHECK(boot_mgr_get_attempt_count(&value) && value == 0U);
+    }
 
     /* Third failure (stored count 3) marks APP0 exhausted and falls to APP1. */
     app_table_reset_exhausted();

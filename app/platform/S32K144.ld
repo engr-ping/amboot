@@ -1,13 +1,13 @@
 /*
  * Linker script for NXP S32K144 standalone application image (legacy helper).
  * Prefer S32K144_App.ld for aboot APP0 slot images.
- * Flash: APP0 160 KB @ 0x00008000
+ * Flash: APP0 160 KB @ 0x0000C000
  * RAM:   SRAM_U 32 KB @ 0x20000000 (first 64 B reserved for BootManager)
  */
 
 MEMORY
 {
-    FLASH (rx)  : ORIGIN = 0x00008000, LENGTH = 0x00028000
+    FLASH (rx)  : ORIGIN = 0x0000C000, LENGTH = 0x00028000
     RAM   (rwx) : ORIGIN = 0x20000040, LENGTH = 0x00007FC0
     BOOT_MGR (rw) : ORIGIN = 0x20000000, LENGTH = 0x00000040
 }

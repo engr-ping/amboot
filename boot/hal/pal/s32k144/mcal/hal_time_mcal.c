@@ -41,6 +41,26 @@ uint32_t hal_time_get_ms(void)
     return s_ms;
 }
 
+/* Core debug/DWT registers (Cortex-M4 private peripheral bus, not a chip
+ * peripheral).  Used only by hal_busy_delay_ms(). */
+#define HAL_DWT_CTRL       (*(volatile uint32_t *)0xE0001000UL)
+#define HAL_DWT_CYCCNT     (*(volatile uint32_t *)0xE0001004UL)
+#define HAL_DEMCR          (*(volatile uint32_t *)0xE000EDFCUL)
+#define HAL_DEMCR_TRCENA   (1UL << 24)
+#define HAL_DWT_CYCCNTENA  (1UL << 0)
+
+void hal_busy_delay_ms(uint32_t ms)
+{
+    uint32_t cycles = (ABOOT_BOOT_RESET_CLOCK_HZ / 1000UL) * ms;
+    uint32_t start;
+
+    HAL_DEMCR |= HAL_DEMCR_TRCENA;
+    HAL_DWT_CTRL |= HAL_DWT_CYCCNTENA;
+    start = HAL_DWT_CYCCNT;
+    while ((HAL_DWT_CYCCNT - start) < cycles) {
+    }
+}
+
 void hal_time_delay_ms(uint32_t ms)
 {
     uint32_t start = hal_time_get_ms();

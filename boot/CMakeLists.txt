@@ -61,7 +61,6 @@ aboot_json_list(ARM_SBL_CONFIG  arm sbl_config)
 aboot_json_string(ARM_RTD_ROOT arm rtd_root)
 aboot_json_string(ARM_PBL_STARTUP arm pbl_startup)
 aboot_json_string(ARM_PBL_LD      arm pbl_ld)
-aboot_json_string(ARM_SBL_STARTUP arm sbl_startup)
 aboot_json_string(ARM_SBL_LD      arm sbl_ld)
 
 set(ABOOT_INCLUDE_DIRS
@@ -255,6 +254,7 @@ if(ABOOT_BUILD_ARM)
         function(aboot_arm_image image objs_var ld_script)
             set(_elf ${ABOOT_ARM_DIR}/aboot-${image}.elf)
             set(_bin ${ABOOT_ARM_DIR}/aboot-${image}.bin)
+            set(_s19 ${ABOOT_ARM_DIR}/aboot-${image}.s19)
             set(_map ${ABOOT_ARM_DIR}/aboot-${image}.map)
             set(_objs ${${objs_var}})
 
@@ -272,7 +272,12 @@ if(ABOOT_BUILD_ARM)
                 COMMAND ${ABOOT_ARM_OBJCOPY} -O binary ${_elf} ${_bin}
                 DEPENDS ${_elf}
                 VERBATIM)
-            add_custom_target(arm-${image} DEPENDS ${_elf} ${_bin})
+            add_custom_command(
+                OUTPUT ${_s19}
+                COMMAND ${ABOOT_ARM_OBJCOPY} -O srec --srec-forceS3 ${_elf} ${_s19}
+                DEPENDS ${_elf}
+                VERBATIM)
+            add_custom_target(arm-${image} DEPENDS ${_elf} ${_bin} ${_s19})
         endfunction()
 
         # ---- PBL: full flash-mode stack (clock, CAN, pins, WDOG, time, IRQ, FTFC)
@@ -300,7 +305,6 @@ if(ABOOT_BUILD_ARM)
         foreach(_f IN LISTS ARM_SBL_CONFIG)
             aboot_arm_object(ABOOT_ARM_SBL_OBJS sbl vendor ${_f})
         endforeach()
-        aboot_arm_object(ABOOT_ARM_SBL_OBJS sbl aboot ${ARM_SBL_STARTUP})
         aboot_arm_image(sbl ABOOT_ARM_SBL_OBJS "${CMAKE_CURRENT_SOURCE_DIR}/${ARM_SBL_LD}")
     else()
         message(STATUS "arm-none-eabi-gcc/objcopy not found; ARM targets disabled")

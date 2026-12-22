@@ -125,7 +125,7 @@ Reset_Handler:
     blo   .L_zero_bss_loop
 
     /* ---- Vector Table Relocation ---- */
-    /* SCB->VTOR = _app_base (APP0 0x00008000) */
+    /* SCB->VTOR = _app_base (APP0 0x0000C000) */
     ldr   r0, =0xE000ED08
     ldr   r1, =_app_base
     str   r1, [r0]

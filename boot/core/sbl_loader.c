@@ -3,13 +3,17 @@
  *
  * The PBL receives the SBL image over UDS and writes it directly into the
  * SRAM_L execution window.  No flash staging is used.  The image is linked
- * at ABOOT_SBL_BASE and starts with a Cortex-M vector table.
+ * at ABOOT_SBL_BASE and starts with the SBL function table (sbl_api.h).
+ *
+ * The PBL never jumps into the SBL: it validates the table and then calls
+ * its entries (architecture §9.1).  The table is used only on the target;
+ * host builds have no executable image and get no table.
  */
 #include "aboot/sbl_loader.h"
 #include "aboot/aboot_config.h"
 #include "aboot/crc32.h"
+#include "aboot/sbl_api.h"
 #include "hal/hal_memory.h"
-#include "hal/hal_system.h"
 
 typedef struct {
     uint32_t base;
@@ -17,9 +21,28 @@ typedef struct {
     uint32_t received;
     uint32_t crc;
     sbl_loader_state_t state;
+    bool api_ready;
 } sbl_loader_context_t;
 
 static sbl_loader_context_t s_loader;
+
+static bool sbl_fn_word_valid(uint32_t word, uint32_t image_base, uint32_t image_end)
+{
+    uint32_t addr = word & ~1UL;
+
+    return ((word & 1UL) != 0UL) && (addr >= image_base) && (addr < image_end);
+}
+
+/* The function table is the first bytes of the loaded image.  On host there
+ * is no executable image, so no table is returned. */
+static const sbl_api_t *sbl_image_api(void)
+{
+#if defined(ABOOT_PLATFORM_S32K144)
+    return (const sbl_api_t *)(uintptr_t)ABOOT_SBL_BASE;
+#else
+    return 0;
+#endif
+}
 
 int sbl_loader_begin(uint32_t size)
 {
@@ -31,6 +54,7 @@ int sbl_loader_begin(uint32_t size)
         s_loader.received = 0U;
         s_loader.crc = ABOOT_CRC32_INIT;
         s_loader.state = SBL_LOADER_RECEIVING;
+        s_loader.api_ready = false;
         result = 0;
     }
 
@@ -62,14 +86,14 @@ int sbl_loader_write(uint32_t offset, const uint8_t *data, uint32_t len)
 
 int sbl_loader_validate(uint32_t expected_crc, bool has_crc)
 {
-    uint32_t vectors[2];
-    uint32_t msp;
-    uint32_t pc;
-    uint32_t pc_address;
-    uint32_t sbl_end;
-    int result = -1;
+    uint32_t api[ABOOT_SBL_API_WORDS];
+    uint32_t image_end;
+    uint32_t i;
 
-    if ((s_loader.state != SBL_LOADER_READY) ||
+    /* Idempotent: LOADED is accepted so both the 0x37 and 0x31 FF01 checks
+     * may run on the same image. */
+    if (((s_loader.state != SBL_LOADER_READY) &&
+         (s_loader.state != SBL_LOADER_LOADED)) ||
         (s_loader.received != s_loader.size)) {
         return -1;
     }
@@ -78,64 +102,61 @@ int sbl_loader_validate(uint32_t expected_crc, bool has_crc)
         return -2;
     }
 
-    if (hal_ram_read(s_loader.base, (uint8_t *)vectors, sizeof(vectors)) != 0) {
+    if (hal_ram_read(s_loader.base, (uint8_t *)api, sizeof(api)) != 0) {
         return -1;
     }
 
-    msp = vectors[0];
-    pc = vectors[1];
-
-    if ((msp < 4U) || ((msp & 7UL) != 0UL)) {
-        return -1;
-    }
-    if (!hal_ram_range_valid(msp - 4U, 4U)) {
+    if ((api[0] != ABOOT_SBL_API_MAGIC) ||
+        (api[1] != ABOOT_SBL_API_VERSION) ||
+        (api[2] != s_loader.size)) {
         return -1;
     }
 
-    if ((pc & 1UL) == 0UL) {
-        return -1;
+    image_end = s_loader.base + s_loader.size;
+    for (i = SBL_API_IDX_INIT; i < ABOOT_SBL_API_WORDS; i++) {
+        bool optional = (i == SBL_API_IDX_PERSIST_SAVE) ||
+                        (i == SBL_API_IDX_PERSIST_ERASE);
+
+        if ((api[i] == 0U) && optional) {
+            continue;
+        }
+        if (!sbl_fn_word_valid(api[i], s_loader.base, image_end)) {
+            return -1;
+        }
     }
 
-    pc_address = pc & ~1UL;
-    sbl_end = s_loader.base + s_loader.size;
-    if ((pc_address < s_loader.base) || (pc_address >= sbl_end)) {
-        return -1;
-    }
-
-    result = 0;
-    return result;
+    s_loader.state = SBL_LOADER_LOADED;
+    return 0;
 }
 
-void sbl_loader_jump(void)
+int sbl_loader_call_init(void)
 {
-    uint32_t vectors[2];
-    uint32_t msp;
-    uint32_t pc;
+    const sbl_api_t *api = sbl_image_api();
 
-    if (s_loader.state != SBL_LOADER_READY) {
-        return;
+    if ((s_loader.state != SBL_LOADER_LOADED) || (api == 0)) {
+        return -1;
     }
 
-    if (hal_ram_read(s_loader.base, (uint8_t *)vectors, sizeof(vectors)) != 0) {
-        return;
+    if (api->init() != SBL_OK) {
+        return -1;
     }
 
-    msp = vectors[0];
-    pc = vectors[1];
+    s_loader.api_ready = true;
+    return 0;
+}
 
-    if ((msp < 4U) || ((msp & 7UL) != 0UL) || ((pc & 1UL) == 0UL)) {
-        return;
-    }
-    if (!hal_ram_range_valid(msp - 4U, 4U)) {
-        return;
+const sbl_api_t *sbl_loader_api(void)
+{
+    if (s_loader.state != SBL_LOADER_LOADED) {
+        return 0;
     }
 
-    hal_disable_irq();
-    hal_set_vtor(s_loader.base);
-    hal_dmb();
-    hal_isb();
-    hal_set_msp(msp);
-    hal_branch_to(pc);
+    /* Lazy: the SBL driver is initialised on first use after validation. */
+    if (!s_loader.api_ready && (sbl_loader_call_init() != 0)) {
+        return 0;
+    }
+
+    return sbl_image_api();
 }
 
 void sbl_loader_abort(void)
@@ -143,6 +164,7 @@ void sbl_loader_abort(void)
     s_loader.state = SBL_LOADER_IDLE;
     s_loader.received = 0U;
     s_loader.crc = ABOOT_CRC32_INIT;
+    s_loader.api_ready = false;
 }
 
 sbl_loader_state_t sbl_loader_get_state(void)

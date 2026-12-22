@@ -2,31 +2,38 @@
  * aboot - RAM SBL loader tests.
  */
 #include "test_common.h"
-#include <setjmp.h>
 #include "aboot/crc32.h"
+#include "aboot/sbl_api.h"
 #include "aboot/sbl_loader.h"
 #include "hal/hal_memory.h"
 
-static jmp_buf s_jmp;
-static uint32_t s_hook_pc;
-static bool s_hook_reset;
+#define IMG_LEN 64U
+#define FN_THUMB(off) (ABOOT_SBL_BASE + (off) + 1UL)
 
-static void control_hook(uint32_t pc, bool reset)
+static void set_word(uint8_t *image, uint32_t idx, uint32_t value)
 {
-    s_hook_pc = pc;
-    s_hook_reset = reset;
-    (void)longjmp(s_jmp, 1);
+    test_put_le32(&image[idx * 4U], value);
 }
 
-static void make_image(uint8_t *image, uint32_t len, uint32_t msp, uint32_t pc)
+/* Payload pattern followed by a valid SBL function table header. */
+static void make_image(uint8_t *image, uint32_t len)
 {
     uint32_t i;
 
-    test_put_le32(&image[0], msp);
-    test_put_le32(&image[4], pc);
-    for (i = 8U; i < len; i++) {
+    for (i = ABOOT_SBL_API_WORDS * 4U; i < len; i++) {
         image[i] = (uint8_t)((i * 7U) ^ 0x5AU);
     }
+    set_word(image, 0U, ABOOT_SBL_API_MAGIC);
+    set_word(image, 1U, ABOOT_SBL_API_VERSION);
+    set_word(image, 2U, len);
+    set_word(image, 3U, 0U);
+    set_word(image, SBL_API_IDX_INIT, FN_THUMB(0x20U));
+    set_word(image, 5U, FN_THUMB(0x24U));
+    set_word(image, 6U, FN_THUMB(0x28U));
+    set_word(image, 7U, FN_THUMB(0x2CU));
+    set_word(image, 8U, FN_THUMB(0x30U));
+    set_word(image, SBL_API_IDX_PERSIST_SAVE, 0U);
+    set_word(image, SBL_API_IDX_PERSIST_ERASE, 0U);
 }
 
 static int load_image(const uint8_t *image, uint32_t len)
@@ -41,13 +48,12 @@ static int load_image(const uint8_t *image, uint32_t len)
 
 int main(void)
 {
-    uint8_t image[64];
-    uint8_t ram_buf[64];
+    uint8_t image[IMG_LEN];
+    uint8_t ram_buf[IMG_LEN];
     uint32_t crc;
 
     sim_reset_all();
-    sim_set_control_hook(control_hook);
-    make_image(image, sizeof(image), 0x20008000UL, ABOOT_SBL_BASE + 0x21UL);
+    make_image(image, sizeof(image));
     crc = crc32_compute(image, sizeof(image));
 
     /* Begin argument checks. */
@@ -69,49 +75,54 @@ int main(void)
     TEST_CHECK(hal_ram_read(ABOOT_SBL_BASE, ram_buf, sizeof(image)) == 0);
     TEST_CHECK(memcmp(ram_buf, image, sizeof(image)) == 0);
 
-    /* CRC and vector validation. */
+    /* CRC and table validation.  LOADED is idempotent. */
     TEST_CHECK(sbl_loader_validate(crc ^ 1U, true) < 0);
+    TEST_CHECK(sbl_loader_get_state() == SBL_LOADER_READY);
     TEST_CHECK(sbl_loader_validate(crc, true) == 0);
+    TEST_CHECK(sbl_loader_get_state() == SBL_LOADER_LOADED);
     TEST_CHECK(sbl_loader_validate(0U, false) == 0);
 
-    /* Jump uses VTOR/MSB/pc from the image and masks interrupts. */
-    {
-        uint32_t irq_before = sim_get_irq_disable_count();
+    /* Writes are refused once the image is loaded. */
+    TEST_CHECK(sbl_loader_write(0U, image, 8U) != 0);
 
-        s_hook_pc = 0U;
-        s_hook_reset = true;
-        if (setjmp(s_jmp) == 0) {
-            sbl_loader_jump();
-            TEST_CHECK(0);
-        }
-        TEST_CHECK(!s_hook_reset);
-        TEST_CHECK(s_hook_pc == ABOOT_SBL_BASE + 0x21UL);
-        TEST_CHECK(sim_get_last_vtor() == ABOOT_SBL_BASE);
-        TEST_CHECK(sim_get_last_msp() == 0x20008000UL);
-        TEST_CHECK(sim_get_irq_disable_count() == irq_before + 1U);
-    }
-
-    /* Bad vector table variants. */
+    /* Bad table variants: each must fail validation. */
     {
-        uint32_t bad[4][2] = {
-            { 0x20008004UL, ABOOT_SBL_BASE + 0x21UL }, /* unaligned MSP */
-            { 0x00008000UL, ABOOT_SBL_BASE + 0x21UL }, /* outside RAM */
-            { 0x20008000UL, ABOOT_SBL_BASE + 0x100UL }, /* even PC */
-            { 0x20008000UL, ABOOT_SBL_BASE + ABOOT_SBL_SIZE }
+        struct {
+            uint32_t idx;
+            uint32_t value;
+        } bad[] = {
+            { 0U, 0xDEADBEEFUL },                              /* magic */
+            { 1U, ABOOT_SBL_API_VERSION + 1U },                /* version */
+            { 2U, IMG_LEN - 4U },                              /* image_size */
+            { 4U, ABOOT_SBL_BASE + 0x20UL },                   /* init: not Thumb */
+            { 5U, FN_THUMB(ABOOT_SBL_SIZE) },                  /* erase: outside image */
+            { 6U, 0U },                                        /* program: NULL required */
+            { 8U, FN_THUMB(0x30U) + 0x10000UL },               /* mark: outside RAM window */
         };
         uint32_t t;
 
-        for (t = 0U; t < 4U; t++) {
-            make_image(image, sizeof(image), bad[t][0], bad[t][1]);
-            TEST_CHECK(load_image(image, sizeof(image)) == 0);
+        for (t = 0U; t < sizeof(bad) / sizeof(bad[0]); t++) {
+            make_image(image, sizeof(image));
+            set_word(image, bad[t].idx, bad[t].value);
+            load_image(image, sizeof(image));
             TEST_CHECK(sbl_loader_validate(0U, false) != 0);
         }
     }
 
-    /* Abort returns to idle and clears the received count. */
+    /* Optional persistence entries may be NULL. */
+    make_image(image, sizeof(image));
+    load_image(image, sizeof(image));
+    TEST_CHECK(sbl_loader_validate(0U, false) == 0);
+
+    /* Host builds have no executable image: no table, no init. */
+    TEST_CHECK(sbl_loader_api() == 0);
+    TEST_CHECK(sbl_loader_call_init() != 0);
+
+    /* Init cannot be called before the image is validated. */
     sbl_loader_abort();
     TEST_CHECK(sbl_loader_get_state() == SBL_LOADER_IDLE);
     TEST_CHECK(sbl_loader_get_received() == 0U);
+    TEST_CHECK(sbl_loader_call_init() != 0);
     TEST_CHECK(sbl_loader_write(0U, image, 8U) != 0);
 
     /* RAM window checks: SRAM_L and SRAM_U validated separately. */

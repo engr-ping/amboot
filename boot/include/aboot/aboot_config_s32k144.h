@@ -17,18 +17,18 @@
 
 /* PBL */
 #define ABOOT_PBL_BASE                   0x00000000UL
-#define ABOOT_PBL_SIZE                   0x00008000UL
+#define ABOOT_PBL_SIZE                   0x0000C000UL
 
 /* Application slots, ordered by priority (index 0 = highest). */
 #define ABOOT_APP_COUNT                  3U
-#define ABOOT_APP0_BASE                  0x00008000UL
+#define ABOOT_APP0_BASE                  0x0000C000UL
 #define ABOOT_APP0_SIZE                  0x00028000UL
 #define ABOOT_APP0_ENABLED               1U
-#define ABOOT_APP1_BASE                  0x00030000UL
+#define ABOOT_APP1_BASE                  0x00034000UL
 #define ABOOT_APP1_SIZE                  0x00028000UL
 #define ABOOT_APP1_ENABLED               1U
-#define ABOOT_APP2_BASE                  0x00058000UL
-#define ABOOT_APP2_SIZE                  0x00027000UL
+#define ABOOT_APP2_BASE                  0x0005C000UL
+#define ABOOT_APP2_SIZE                  0x00023000UL
 #define ABOOT_APP2_ENABLED               1U
 
 /* Optional persistent mirror (last 4 KB sector). */

@@ -69,9 +69,4 @@ for f in "$T32_EXE" "$T32_CONFIG" "$CMM"; do
     fi
 done
 
-echo "[2/2] 启动 TRACE32: 刷写 + 校验 + 停在 Reset_Handler"
-# TRACE32 命令行: t32marm.exe -c <config>.t32 -s <startup>.cmm（与官方演示脚本一致）
-CFG_WIN="$(cygpath -m "$T32_CONFIG")"
-CMM_WIN="$(cygpath -m "$CMM")"
-nohup "$T32_EXE" -c "$CFG_WIN" -s "$CMM_WIN" >/dev/null 2>&1 &
-echo "TRACE32 已启动（后台）。查看 PowerView 窗口的 PRACTICE 输出确认 [PASS]/[FAIL]。"
+

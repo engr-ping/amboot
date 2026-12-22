@@ -39,7 +39,7 @@ set(CMAKE_EXE_LINKER_FLAGS "${CPU_FLAGS} -Wl,--gc-sections -Wl,-Map=output.map -
 # ---- Preprocessor definitions ----
 add_definitions(
     -DUSE_FREERTOS
-    -DAPP_START_ADDR=0x00008000
+    -DAPP_START_ADDR=0x0000C000
     -DABOOT_PLATFORM_S32K144
 )
 

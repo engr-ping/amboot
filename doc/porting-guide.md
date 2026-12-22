@@ -40,18 +40,18 @@
 
 /* PBL 区 */
 #define ABOOT_PBL_BASE                   0x00000000UL
-#define ABOOT_PBL_SIZE                   0x00008000UL
+#define ABOOT_PBL_SIZE                   0x0000C000UL
 
 /* App 槽位：按优先级排列，index 0 最高；地址/大小需满足扇区对齐 */
 #define ABOOT_APP_COUNT                  3U
-#define ABOOT_APP0_BASE                  0x00008000UL
+#define ABOOT_APP0_BASE                  0x0000C000UL
 #define ABOOT_APP0_SIZE                  0x00028000UL
 #define ABOOT_APP0_ENABLED               1U
-#define ABOOT_APP1_BASE                  0x00030000UL
+#define ABOOT_APP1_BASE                  0x00034000UL
 #define ABOOT_APP1_SIZE                  0x00028000UL
 #define ABOOT_APP1_ENABLED               1U
-#define ABOOT_APP2_BASE                  0x00058000UL
-#define ABOOT_APP2_SIZE                  0x00027000UL
+#define ABOOT_APP2_BASE                  0x0005C000UL
+#define ABOOT_APP2_SIZE                  0x00023000UL
 #define ABOOT_APP2_ENABLED               1U
 
 /* 可选持久化扇区：必须与所有 App 槽位不重叠 */
@@ -246,7 +246,7 @@ PBL 与每个 App 的链接脚本都必须声明相同的 `BOOT_MGR` 区域，�
 MEMORY
 {
   /* PBL: ORIGIN = ABOOT_PBL_BASE；App N: ORIGIN = ABOOT_APPn_BASE */
-  FLASH (rx)   : ORIGIN = 0x00000000, LENGTH = 0x8000
+  FLASH (rx)   : ORIGIN = 0x00000000, LENGTH = 0xC000
   RAM         : ORIGIN = 0x20000040, LENGTH = 0x7FC0   /* 排除前 64B 共享区 */
   BOOT_MGR (rw): ORIGIN = 0x20000000, LENGTH = 64
 }
