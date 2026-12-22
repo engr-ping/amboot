@@ -60,6 +60,7 @@ SECTIONS
         _sdata = .;
         *(.data)
         *(.data.*)
+        *(.mcal_data.*)
         *(.gnu.linkonce.d.*)
         . = ALIGN(4);
         _edata = .;
@@ -71,6 +72,8 @@ SECTIONS
         _sbss = .;
         *(.bss)
         *(.bss.*)
+        *(.mcal_bss.*)
+        *(.mcal_bss_no_cacheable.*)
         *(COMMON)
         . = ALIGN(4);
         _ebss = .;

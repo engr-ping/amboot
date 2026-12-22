@@ -12,9 +12,6 @@
 #include "aboot/boot_jump.h"
 #include "aboot/boot_manager.h"
 #include "aboot/boot_persist.h"
-#endif
-#include "aboot/boot_protocol.h"
-#include "aboot/compiler.h"
 #include "hal/hal_clock.h"
 #include "hal/hal_comm.h"
 #include "hal/hal_flash.h"
@@ -23,6 +20,9 @@
 #include "hal/hal_system.h"
 #include "hal/hal_time.h"
 #include "hal/hal_wdog.h"
+#endif
+#include "aboot/boot_protocol.h"
+#include "aboot/compiler.h"
 
 #if ABOOT_IS_PBL
 static bool s_app_table_checked;
@@ -76,7 +76,6 @@ aboot_boot_decision_t boot_decide(uint32_t *app_index)
         return ABOOT_DECISION_JUMP;
     }
 }
-#endif /* ABOOT_IS_PBL */
 
 void boot_flash_mode_init(void)
 {
@@ -91,19 +90,28 @@ void boot_flash_mode_init(void)
 hal_comm_frame_t frame;
 void boot_flash_mode_loop(void)
 {
+    static uint8_t s_tx_cnt = 0U;   /* first payload byte: CNT++ (wraps at 255) */
+
     boot_protocol_init();
     frame.id = ABOOT_CAN_RESPONSE_ID;
     frame.dlc = 8U;  /* Example: set data length code to 8 bytes */
-
+    frame.data[1] = 0xAA;
+    frame.data[2] = 0x55;
+    frame.data[3] = 0xFF;
+    frame.data[4] = 0x11;
+    frame.data[5] = 0x22;
+    frame.data[6] = 0x33;
+    frame.data[7] = 0x44;
     for (;;) {
         hal_wdog_feed();
         boot_protocol_poll();
-        hal_comm_send(&frame,10);
-        hal_time_delay_ms(10);
+        frame.data[0] = s_tx_cnt;
+        s_tx_cnt++;
+        //hal_comm_send(&frame,10);
+        hal_time_delay_ms(2);
     }
 }
 
-#if ABOOT_IS_PBL
 void boot_main(void)
 {
     uint32_t app_index = 0U;
@@ -131,7 +139,6 @@ void boot_main(void)
         /* Defensive: boot_flash_mode_loop() never returns. */
     }
 }
-#endif /* ABOOT_IS_PBL */
 
 /* Weak defaults allow the boot core to be linked without an L4 protocol
  * (for example in unit tests).  The UDS layer provides strong definitions. */
@@ -143,3 +150,5 @@ ABOOT_WEAK void boot_protocol_poll(void)
 {
     hal_wdog_feed();
 }
+
+#endif /* ABOOT_IS_PBL */

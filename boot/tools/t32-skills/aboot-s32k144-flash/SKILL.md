@@ -1,6 +1,6 @@
 ---
 name: aboot-s32k144-flash
-description: Use this skill to program and verify an aboot ELF (PBL, SBL or APP) on the S32K144 board through Lauterbach TRACE32. Covers flash programming over SWD, flash configuration field (FSEC) check, vector table check and full-image compare. Use for "flash aboot", "verify flash", "burn the bootloader" or after rebuilding the S32DS project.
+description: Use this skill to program and verify an aboot ELF (PBL, SBL or APP) on the S32K144 board through Lauterbach TRACE32. Covers flash programming over SWD, flash configuration field (FSEC) check, vector table check and full-image compare. Use for "flash aboot", "verify flash", "burn the bootloader" or after rebuilding the `arm-pbl` CMake target.
 license: "Apache-2.0"
 metadata:
   version: "0.1.0"
@@ -16,12 +16,12 @@ The script `scripts/flash_verify.cmm` is a strict-compatible TRACE32 PRACTICE sc
 
 | name | required | meaning | example |
 |---|---|---|---|
-| `image` | yes | absolute path of the `.elf` to program | `D:/.../aboot_pbl/Debug_FLASH/aboot_pbl.elf` |
+| `image` | yes | absolute path of the `.elf` to program | `D:/.../amboot/boot/build/arm/aboot-pbl.elf` |
 | `vtor` | no | vector table base of the image (default `0x0`) | `0x0` for PBL, `0x8000` for APP0 |
 | `range` | no | flash range to erase/program (default `0x0--0x7FFFF`) | `0x8000--0x2FFFF` for APP0 |
 | `noprog` | no | `"1"` = verify only, no programming (default `"0"`) | `"1"` |
 
-Example: `{ "image": "D:/500-project/101-pesionProject/amboot/aboot/s32ds/aboot_pbl/Debug_FLASH/aboot_pbl.elf", "noprog": "1" }`
+Example: `{ "image": "D:/500-project/101-pesionProject/amboot/boot/build/arm/aboot-pbl.elf", "noprog": "1" }`
 
 ## What it checks
 
@@ -40,4 +40,4 @@ Example: `{ "image": "D:/500-project/101-pesionProject/amboot/aboot/s32ds/aboot_
 
 - TRACE32 PowerView is running with the S32K144 configuration and the Remote API enabled.
 - Debug cable connected to J14 (SWD), no other debugger session.
-- The ELF was built for the same memory layout (`aboot/pbl/s32k144_pbl.ld`, `aboot/examples/app/s32k144_app.ld`).
+- The ELF was built for the same memory layout (`boot/pbl/s32k144_pbl.ld`, `app/platform/S32K144_App.ld`).

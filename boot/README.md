@@ -57,14 +57,14 @@ aboot/
 │   ├── flash_service.c / .h     # 刷写状态机（下载、暂存、擦写、校验）
 │   ├── uds_server.c / .h        # UDS 服务与调度
 │   └── boot_protocol.c          # 强定义 L4 协议入口
-├── hal/                 # L1 平台无关 HAL 接口头
+├── hal/                 # L1 平台无关 HAL 接口头 + L2 平台适配层
 │   ├── hal_flash.h  hal_comm.h  hal_time.h  hal_wdog.h
 │   ├── hal_clock.h  hal_pinmux.h hal_irq.h  hal_memory.h
 │   ├── hal_system.h  hal_crc.h
-├── pal/                 # L2 平台适配层
-│   ├── common/hal_crc_sw.c      # 跨平台软件 CRC32 实现
-│   ├── sim/                     # 主机模拟（内存 Flash/RAM、队列 CAN、时间计数）
-│   └── s32k144/                 # S32K144 寄存器定义与 HAL 实现（FTFC/FlexCAN/时钟/引脚/看门狗等）
+│   └── pal/                    # L2 平台适配层
+│       ├── common/hal_crc_sw.c      # 跨平台软件 CRC32 实现
+│       ├── sim/                     # 主机模拟（内存 Flash/RAM、队列 CAN、时间计数）
+│       └── s32k144/                 # S32K144 MCAL 封装（Mcu/Port/Can/Fls/Wdog/时基/中断/系统）
 ├── pbl/                 # PBL 启动文件与链接脚本
 ├── sbl/                 # SBL：Flash 驱动与 Flash 表（独立镜像，RAM 0x1FFF8000）
 │   ├── sbl_api.c                # SBL 函数表（erase / program / table_query / mark_valid）（待实现）
@@ -160,7 +160,7 @@ cmake --build build --target arm-sbl
 
 ### 4.3 S32DS 工程
 
-`aboot/s32ds/` 提供 PBL 与 SBL 两个 S32DS（NXP GCC 11.4，S32DS 3.6.6）工程，RTD 3.0.0 SDK 已挂载；App 工程位于仓库根目录 `amboot/app`。导入与编译步骤见 [s32ds/README.md](s32ds/README.md)。
+`aboot/s32ds/` 提供 PBL 与 SBL 两个 S32DS（NXP GCC 10.2，S32DS 3.6.x）工程，RTD 3.0.0 SDK 已挂载；App 工程位于仓库根目录 `amboot/app`。导入与编译步骤见 [s32ds/README.md](s32ds/README.md)。
 
 ---
 
@@ -168,7 +168,7 @@ cmake --build build --target arm-sbl
 
 参考实现位于仓库根目录 `amboot/app`（已链接 `core/boot_manager.c`、`core/aboot_app.c`）；本节说明接口契约。App 需要：
 
-1. 链接 `aboot/core/boot_manager.c`（以及工程的 `aboot/pal/<platform>` HAL 实现），包含 `aboot/include`。
+1. 链接 `aboot/core/boot_manager.c`（以及工程的 `aboot/hal/pal/<platform>` HAL 实现），包含 `aboot/include`。
 2. 链接脚本声明与 PBL 相同的 `BOOT_MGR` 区域（`0x20000000`，64 B）并以 `NOLOAD` 段放置 `g_boot_mgr`，从 `.bss`/栈中排除。
 3. 启动文件把 `SCB->VTOR` 设置为自身 App 槽位基址（例如 APP0 为 `0x00008000`），不得写 0 后不恢复。
 4. 集成两个 API（声明在 `aboot/aboot_app.h`）：

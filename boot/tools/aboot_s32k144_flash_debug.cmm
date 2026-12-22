@@ -14,8 +14,8 @@
 ;     PowerView: File > Run Script ... > select this file
 ;     or PowerView command line: DO <path>\aboot_s32k144_flash_debug.cmm
 ;
-;   Settings: edit the block below (default = PBL from the S32DS build).
-;     &ELF     image to debug/program (default: ../s32ds/aboot_pbl/Debug_FLASH/aboot_pbl.elf)
+;   Settings: edit the block below (default = PBL from the CMake build).
+;     &ELF     image to debug/program (default: ../build/arm/aboot-pbl.elf, CMake target arm-pbl)
 ;     &VTOR    vector table base of the image: 0x0 for PBL, 0x8000 for APP0
 ;     &RANGE   flash range to erase/program; only touched sectors are erased
 ;     &DOFLASH 1 = program + verify, 0 = debug only (no flash write)
@@ -26,12 +26,18 @@
 ;     - The TRACE32 demo helper ~~/demo/arm/flash/s32k.cmm declares the flash.
 ; --------------------------------------------------------------------------------
 
+ENTRY &ELFARG
+
 LOCAL &scriptdir &ELF &VTOR &RANGE &DOFLASH &BREAK
 GLOBAL &fails &chk_addr &chk_val &chk_name
 
 ; ---- settings ---------------------------------------------------------------------
 &scriptdir=OS.PPD()
-&ELF="&scriptdir/../s32ds/aboot_pbl/Debug_FLASH/aboot_pbl.elf"
+&ELF="&scriptdir/../build/arm/aboot-pbl.elf"
+IF "&ELFARG"!=""
+(
+  &ELF="&ELFARG"
+)
 &VTOR=0x0
 &RANGE=0x0--0x7FFFF
 &DOFLASH=1
@@ -46,7 +52,8 @@ PRINT "    image   : &ELF"
 IF !OS.FILE.EXIST("&ELF")
 (
   PRINT %ERROR "[FAIL] image not found: &ELF"
-  PRINT %ERROR "       build the S32DS project aboot_pbl first, or edit &ELF above"
+  PRINT %ERROR "       build the CMake target first: cmake --build boot/build --target arm-pbl"
+  PRINT %ERROR "       or edit &ELF above"
   ENDDO
 )
 

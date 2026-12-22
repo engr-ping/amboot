@@ -1,0 +1,122 @@
+{
+  "_comment": "单一源文件清单：CMake（boot/CMakeLists.txt）与 S32DS 工程生成脚本（.pi-rtd/setup_rtd_pbl.py）共同读取。增删源文件只改这里。路径相对 boot/；arm.*_rtd 路径相对 arm.rtd_root（hal/mcal，为构建实际用到的 SDK 文件的仓库副本，保持 SDK 目录结构）。",
+  "host": {
+    "pbl_core": [
+      "core/aboot_app.c", "core/app_table.c", "core/boot_jump.c", "core/boot_main.c",
+      "core/boot_manager.c", "core/boot_persist.c", "core/crc32.c", "core/flash_engine.c",
+      "core/sbl_loader.c"
+    ],
+    "sbl_core": [
+      "core/boot_main.c", "core/boot_manager.c", "core/boot_persist.c", "core/crc32.c",
+      "core/flash_engine.c"
+    ],
+    "proto": [
+      "protocol/boot_protocol.c", "protocol/flash_service.c", "protocol/isotp.c",
+      "protocol/uds_server.c"
+    ],
+    "sim": [
+      "hal/pal/common/hal_crc_sw.c", "hal/pal/sim/hal_clock_sim.c", "hal/pal/sim/hal_comm_sim.c",
+      "hal/pal/sim/hal_flash_sim.c", "hal/pal/sim/hal_irq_sim.c", "hal/pal/sim/hal_memory_sim.c",
+      "hal/pal/sim/hal_system_sim.c", "hal/pal/sim/hal_time_sim.c", "hal/pal/sim/hal_wdog_sim.c",
+      "hal/pal/sim/sim_board.c"
+    ],
+    "table": ["sbl/boot_table.c"]
+  },
+  "arm": {
+    "rtd_root": "hal/mcal",
+
+    "pbl_core": [
+      "core/app_table.c", "core/boot_jump.c", "core/boot_main.c", "core/boot_manager.c",
+      "core/boot_persist.c", "core/crc32.c", "core/sbl_loader.c"
+    ],
+    "pbl_proto": [
+      "protocol/boot_protocol.c", "protocol/flash_service.c", "protocol/isotp.c",
+      "protocol/uds_server.c"
+    ],
+    "pbl_mcal": [
+      "hal/pal/s32k144/mcal/hal_clock_mcal.c", "hal/pal/s32k144/mcal/hal_comm_mcal.c",
+      "hal/pal/s32k144/mcal/hal_flash_fls.c", "hal/pal/s32k144/mcal/hal_irq_mcal.c",
+      "hal/pal/s32k144/mcal/hal_pinmux_mcal.c", "hal/pal/s32k144/mcal/hal_system_mcal.c",
+      "hal/pal/s32k144/mcal/hal_time_mcal.c", "hal/pal/s32k144/mcal/hal_wdog_mcal.c",
+      "hal/pal/s32k144/hal_memory_s32k144.c"
+    ],
+    "pbl_rtd": [
+      "CanIf_TS_T40D2M30I0R0/src/CanIf.c",
+      "Can_43_FLEXCAN_TS_T40D2M30I0R0/src/Can_43_FLEXCAN.c",
+      "Can_43_FLEXCAN_TS_T40D2M30I0R0/src/Can_43_FLEXCAN_Ipw.c",
+      "Can_43_FLEXCAN_TS_T40D2M30I0R0/src/Can_43_FLEXCAN_Irq.c",
+      "Can_43_FLEXCAN_TS_T40D2M30I0R0/src/FlexCAN_Ip.c",
+      "Can_43_FLEXCAN_TS_T40D2M30I0R0/src/FlexCAN_Ip_HwAccess.c",
+      "Can_43_FLEXCAN_TS_T40D2M30I0R0/src/FlexCAN_Ip_Irq.c",
+      "Det_TS_T40D2M30I0R0/src/Det.c",
+      "EcuM_TS_T40D2M30I0R0/src/EcuM.c",
+      "Fls_TS_T40D2M30I0R0/src/Ftfc_Fls_Ip.c",
+      "Mcu_TS_T40D2M30I0R0/src/Clock_Ip.c", "Mcu_TS_T40D2M30I0R0/src/Clock_Ip_Data.c",
+      "Mcu_TS_T40D2M30I0R0/src/Clock_Ip_Divider.c", "Mcu_TS_T40D2M30I0R0/src/Clock_Ip_DividerTrigger.c",
+      "Mcu_TS_T40D2M30I0R0/src/Clock_Ip_ExtOsc.c", "Mcu_TS_T40D2M30I0R0/src/Clock_Ip_FracDiv.c",
+      "Mcu_TS_T40D2M30I0R0/src/Clock_Ip_Frequency.c", "Mcu_TS_T40D2M30I0R0/src/Clock_Ip_Gate.c",
+      "Mcu_TS_T40D2M30I0R0/src/Clock_Ip_IntOsc.c", "Mcu_TS_T40D2M30I0R0/src/Clock_Ip_Irq.c",
+      "Mcu_TS_T40D2M30I0R0/src/Clock_Ip_Monitor.c", "Mcu_TS_T40D2M30I0R0/src/Clock_Ip_Pll.c",
+      "Mcu_TS_T40D2M30I0R0/src/Clock_Ip_ProgFreqSwitch.c", "Mcu_TS_T40D2M30I0R0/src/Clock_Ip_Selector.c",
+      "Mcu_TS_T40D2M30I0R0/src/Clock_Ip_Specific.c",
+      "Mcu_TS_T40D2M30I0R0/src/Mcu.c", "Mcu_TS_T40D2M30I0R0/src/Mcu_Dem_Wrapper.c",
+      "Mcu_TS_T40D2M30I0R0/src/Mcu_Ipw.c", "Mcu_TS_T40D2M30I0R0/src/Ram_Ip.c",
+      "Mcu_TS_T40D2M30I0R0/src/Power_Ip.c", "Mcu_TS_T40D2M30I0R0/src/Power_Ip_AEC.c",
+      "Mcu_TS_T40D2M30I0R0/src/Power_Ip_CortexM4.c", "Mcu_TS_T40D2M30I0R0/src/Power_Ip_PMC.c",
+      "Mcu_TS_T40D2M30I0R0/src/Power_Ip_PMC_Irq.c", "Mcu_TS_T40D2M30I0R0/src/Power_Ip_Private.c",
+      "Mcu_TS_T40D2M30I0R0/src/Power_Ip_RCM.c", "Mcu_TS_T40D2M30I0R0/src/Power_Ip_RCM_Irq.c",
+      "Mcu_TS_T40D2M30I0R0/src/Power_Ip_SIM.c", "Mcu_TS_T40D2M30I0R0/src/Power_Ip_SMC.c",
+      "Platform_TS_T40D2M30I0R0/src/IntCtrl_Ip.c", "Platform_TS_T40D2M30I0R0/src/Mpu_Ip.c",
+      "Platform_TS_T40D2M30I0R0/src/Platform.c", "Platform_TS_T40D2M30I0R0/src/Platform_Ipw.c",
+      "Platform_TS_T40D2M30I0R0/startup/src/system.c",
+      "Platform_TS_T40D2M30I0R0/src/System_Ip.c",
+      "BaseNXP_TS_T40D2M30I0R0/src/OsIf_Interrupts.c", "BaseNXP_TS_T40D2M30I0R0/src/OsIf_Software_Semaphore.c",
+      "BaseNXP_TS_T40D2M30I0R0/src/OsIf_Timer.c", "BaseNXP_TS_T40D2M30I0R0/src/OsIf_Timer_System.c",
+      "BaseNXP_TS_T40D2M30I0R0/src/OsIf_Timer_System_Internal_Systick.c",
+      "Port_TS_T40D2M30I0R0/src/Port_Ci_Port_Ip.c",
+      "Rte_TS_T40D2M30I0R0/src/SchM_Can_43_FLEXCAN.c",
+      "Rte_TS_T40D2M30I0R0/src/SchM_Mcu.c",
+      "Rte_TS_T40D2M30I0R0/src/SchM_Port.c"
+    ],
+    "pbl_config": [
+      "hal/s32ds/Can_S32K144/board/Port_Ci_Port_Ip_Cfg.c",
+      "hal/s32ds/Can_S32K144/generate/src/CanIf_Cfg.c",
+      "hal/s32ds/Can_S32K144/generate/src/CanIf_PBcfg.c",
+      "hal/s32ds/Can_S32K144/generate/src/Can_43_FLEXCAN_Ipw_PBcfg.c",
+      "hal/s32ds/Can_S32K144/generate/src/Can_43_FLEXCAN_PBcfg.c",
+      "hal/s32ds/Can_S32K144/generate/src/Clock_Ip_Cfg.c",
+      "hal/s32ds/Can_S32K144/generate/src/Clock_Ip_PBcfg.c",
+      "hal/s32ds/Can_S32K144/generate/src/FlexCAN_Ip_PBcfg.c",
+      "hal/s32ds/Can_S32K144/generate/src/Ftfc_Fls_Ip_PBcfg.c",
+      "hal/s32ds/Can_S32K144/generate/src/IntCtrl_Ip_Cfg.c",
+      "hal/s32ds/Can_S32K144/generate/src/Mcu_Cfg.c",
+      "hal/s32ds/Can_S32K144/generate/src/Mcu_PBcfg.c",
+      "hal/s32ds/Can_S32K144/generate/src/Mpu_Ip_Cfg.c",
+      "hal/s32ds/Can_S32K144/generate/src/OsIf_Cfg.c",
+      "hal/s32ds/Can_S32K144/generate/src/Platform_Cfg.c",
+      "hal/s32ds/Can_S32K144/generate/src/Platform_Ipw_Cfg.c",
+      "hal/s32ds/Can_S32K144/generate/src/Power_Ip_Cfg.c",
+      "hal/s32ds/Can_S32K144/generate/src/Power_Ip_PBcfg.c",
+      "hal/s32ds/Can_S32K144/generate/src/Ram_Ip_Cfg.c",
+      "hal/s32ds/Can_S32K144/generate/src/Ram_Ip_PBcfg.c"
+    ],
+    "pbl_startup": "pbl/startup_s32k144.S",
+    "pbl_ld": "pbl/s32k144_pbl.ld",
+
+    "sbl_core": [
+      "sbl/sbl_main.c", "sbl/boot_table.c", "core/boot_main.c", "core/boot_manager.c",
+      "core/boot_persist.c", "core/crc32.c", "core/flash_engine.c"
+    ],
+    "sbl_mcal": [
+      "hal/pal/s32k144/mcal/hal_flash_fls.c", "hal/pal/s32k144/mcal/hal_system_mcal.c"
+    ],
+    "sbl_rtd": [
+      "Fls_TS_T40D2M30I0R0/src/Ftfc_Fls_Ip.c"
+    ],
+    "sbl_config": [
+      "hal/s32ds/Can_S32K144/generate/src/Ftfc_Fls_Ip_PBcfg.c"
+    ],
+    "sbl_startup": "sbl/startup_s32k144.S",
+    "sbl_ld": "sbl/s32k144_sbl.ld"
+  }
+}

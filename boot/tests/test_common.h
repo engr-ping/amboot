@@ -15,7 +15,7 @@
 #include "aboot/boot_table.h"
 #endif
 #include "hal/hal_flash.h"
-#include "pal/sim/sim_board.h"
+#include "hal/pal/sim/sim_board.h"
 
 #define TEST_CHECK(cond)                                                     \
     do {                                                                     \

@@ -83,7 +83,8 @@ static int test_classic_multi_frame_receive(void)
     TEST_CHECK(frame.id == 0x7CFUL);
     TEST_CHECK(frame.data[0] == 0x30U);
     TEST_CHECK(frame.data[1] == 0x00U);
-    TEST_CHECK(frame.data[2] == 0x00U);
+    /* RX flow control: STmin = ISOTP_RX_STMIN_MS (5 ms). */
+    TEST_CHECK(frame.data[2] == 0x05U);
 
     frame_data[0] = 0x21U;
     memcpy(&frame_data[1], &message[6], 7U);

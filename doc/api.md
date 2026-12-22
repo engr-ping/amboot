@@ -296,7 +296,7 @@ App 集成要求：
 
 ## 3. HAL 接口（L1）
 
-所有平台实现位于 `aboot/pal/<platform>/`；除 `hal_clock_init` / `hal_pinmux_init` / `hal_comm_init` / `hal_time_init` / `hal_irq_init` / `hal_wdog_init` / `hal_flash_init` 仅允许在刷写模式入口调用外，正常启动路径只能使用核心寄存器控制与只读 Flash/RAM 校验接口。
+所有平台实现位于 `aboot/hal/pal/<platform>/`；除 `hal_clock_init` / `hal_pinmux_init` / `hal_comm_init` / `hal_time_init` / `hal_irq_init` / `hal_wdog_init` / `hal_flash_init` 仅允许在刷写模式入口调用外，正常启动路径只能使用核心寄存器控制与只读 Flash/RAM 校验接口。
 
 ### 3.1 Flash：`hal/hal_flash.h`
 
@@ -358,7 +358,7 @@ uint32_t hal_clock_get_bus_hz(void);
 void hal_pinmux_init(void);
 ```
 
-仅刷写模式调用；S32K144 使用 SIRC 8 MHz，CPU/总线分频 `/1`，并使能 FTFC、FlexCAN0、PORTA/D/E 的 PCC 时钟门控；引脚配置 PTE4/PTE5 ALT5 与 PTD0 GPIO 输出高。
+仅刷写模式调用；S32K144 使用 SIRC 8 MHz，CPU/总线分频 `/1`，并使能 FTFC、FlexCAN0、PORTA/D/E 的 PCC 时钟门控；引脚配置 PTE4/PTE5 ALT5 与 PTD0、PTE0 GPIO 输出低（TJA1050 STB，低电平=正常收发）。
 
 ### 3.4 通信：`hal/hal_comm.h`
 
@@ -426,7 +426,7 @@ bool hal_ram_range_valid(uint32_t addr, uint32_t len);
 uint32_t hal_crc32(const uint8_t *data, uint32_t len);
 ```
 
-默认由 `pal/common/hal_crc_sw.c` 调用软件 CRC32；平台可覆盖为硬件 CRC（需保证 IEEE 802.3 位序/初值/终值一致）。
+默认由 `hal/pal/common/hal_crc_sw.c` 调用软件 CRC32；平台可覆盖为硬件 CRC（需保证 IEEE 802.3 位序/初值/终值一致）。
 
 ---
 
@@ -542,11 +542,11 @@ void uds_server_poll(void);
 
 ## 5. S32K144 PAL 内部接口说明
 
-`aboot/pal/s32k144/` 提供 `hal/*` 的具体实现，不直接暴露给核心：
+`aboot/hal/pal/s32k144/` 提供 `hal/*` 的具体实现，不直接暴露给核心：
 
 - `s32k144_regs.h`：自包含寄存器基址、字段位定义（不依赖 NXP SDK，不在核心引用）。
 - `hal_clock_s32k144.c`：SIRC 8 MHz、RCCR 分频 `/1`、PCC 门控（FTFC/FlexCAN0/PORTA/PORTD/PORTE）。
-- `hal_pinmux_s32k144.c`：PTE4/PTE5 ALT5 CAN 引脚，PTD0 GPIO 输出高。
+- `hal_pinmux_s32k144.c`：PTE4/PTE5 ALT5 CAN 引脚，PTD0、PTE0 GPIO 输出低（TJA1050 STB，低电平=正常收发）。
 - `hal_flash_s32k144.c`：FTFC 4 KB 扇区擦除 `0x09`、8 字节短语编程 `0x07`、忙等/超时/错误标志清除、关闭 MSCM 预取。
 - `hal_comm_s32k144.c`：FlexCAN0 轮询，标准/扩展 RX MB0/MB1、TX MB2，500 kbps（SIRC 8 MHz，16 tq）。
 - `hal_time_s32k144.c`：SysTick 1 ms 轮询时基（无中断）。

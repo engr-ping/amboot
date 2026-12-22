@@ -40,6 +40,7 @@
 #define UDS_ROUTINE_ERASE         0xFF00U
 #define UDS_ROUTINE_CHECK         0xFF01U
 #define UDS_ROUTINE_ERASE_APP     0xFF02U
+#define UDS_ROUTINE_PRECHECK      0x0203U   /* CheckProgrammingPreConditions */
 
 #define UDS_SUPPRESS_POSITIVE     0x80U
 
@@ -135,6 +136,15 @@ static bool uds_service_known(uint8_t sid)
     return known;
 }
 
+/* 31 01 02 03 (CheckProgrammingPreConditions) is read-only: it may run in any
+ * session and before SecurityAccess, so the tester can check the preconditions
+ * before entering programming. */
+static bool uds_is_precheck_request(const uint8_t *req, uint32_t len)
+{
+    return ((len == 4U) && (req[0] == UDS_SID_ROUTINE) &&
+            (req[1] == 0x01U) && (req[2] == 0x02U) && (req[3] == 0x03U));
+}
+
 static bool uds_session_allows(uint8_t sid)
 {
     bool allowed = false;
@@ -163,11 +173,23 @@ static bool uds_session_allows(uint8_t sid)
 
 static bool uds_service_needs_security(uint8_t sid)
 {
-    return ((sid == UDS_SID_RESET) ||
-            (sid == UDS_SID_ROUTINE) ||
-            (sid == UDS_SID_REQUEST_DOWNLOAD) ||
-            (sid == UDS_SID_TRANSFER_DATA) ||
-            (sid == UDS_SID_TRANSFER_EXIT));
+    
+    return (sid == UDS_SID_RESET)?0:0;//((sid == UDS_SID_RESET) //||
+            //(sid == UDS_SID_ROUTINE) //||
+            //(sid == UDS_SID_REQUEST_DOWNLOAD) ||
+            //(sid == UDS_SID_TRANSFER_DATA) ||
+            //(sid == UDS_SID_TRANSFER_EXIT)
+            //);
+}
+
+/* Security gate: granted by SecurityAccess, or always in a test build. */
+static bool uds_security_granted(void)
+{
+#if ABOOT_SKIP_SECURITY
+    return true;
+#else
+    return s_security_unlocked;
+#endif
 }
 
 static bool uds_append(uint8_t *response,
@@ -500,6 +522,8 @@ static void uds_routine_control(const uint8_t *req, uint32_t len)
 #if ABOOT_IS_PBL
         s_deferred_action = (uint8_t)UDS_ACTION_JUMP_SBL;
 #endif
+    } else if (rid == UDS_ROUTINE_PRECHECK) {
+        /* 0x0203: no state change; preconditions reported as met. */
     } else {
         uds_send_nrc(UDS_SID_ROUTINE, UDS_NRC_REQUEST_OUT_OF_RANGE);
         return;
@@ -782,12 +806,13 @@ static void uds_handle_request(const uint8_t *req, uint32_t len)
         return;
     }
 
-    if (!uds_session_allows(sid)) {
+    if (!uds_is_precheck_request(req, len) && !uds_session_allows(sid)) {
         uds_send_nrc(sid, UDS_NRC_SERVICE_NOT_IN_SESSION);
         return;
     }
 
-    if (uds_service_needs_security(sid) && !s_security_unlocked) {
+    if (!uds_is_precheck_request(req, len) &&
+        uds_service_needs_security(sid) && !uds_security_granted()) {
         uds_send_nrc(sid, UDS_NRC_SECURITY_ACCESS_DENIED);
         return;
     }

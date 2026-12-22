@@ -476,11 +476,11 @@ aboot/
 │   ├── flash_service.c    # SBL 侧使用 BootTable 校验下载/擦除范围
 │   ├── uds_server.c
 │   └── boot_protocol.c
-├── hal/                   # L1 接口头
-├── pal/
-│   ├── common/
-│   ├── sim/
-│   └── s32k144/
+├── hal/                   # L1 接口头 + L2 平台适配层
+│   └── pal/
+│       ├── common/
+│       ├── sim/
+│       └── s32k144/
 ├── pbl/                   # PBL 启动文件与链接脚本
 ├── sbl/                   # SBL 入口、BootTable、启动文件与链接脚本
 │   ├── boot_table.c       # SBL 内嵌刷写段表（PBL 不链接）
@@ -532,7 +532,7 @@ aboot/
 |---|---|---|
 | 架构/文档 | `.agent/agent.md`、根目录 `doc/*`、`aboot/README.md` | 记录软件架构、API、移植、S32K144 内存方案、SBL 独立编译/生产 BIN、BootTable、CMake 构建与验证步骤；不修改核心代码 |
 | 核心/启动 | `core/`、`include/aboot/` | 保持 C1–C8；不引入平台头文件；核心不链接 BootTable 到 PBL |
-| SBL/BootTable/PAL | `sbl/`、`pal/`、`pal/s32k144/` | SBL 独立裁剪源码清单；BootTable 仅在 SBL；S32K144 寄存器实现与链接脚本 |
+| SBL/BootTable/PAL | `sbl/`、`hal/pal/`、`hal/pal/s32k144/` | SBL 独立裁剪源码清单；BootTable 仅在 SBL；S32K144 寄存器实现与链接脚本 |
 | 协议/UDS | `protocol/` | BootTable 范围校验收口在 SBL 侧；PBL 不解析 BootTable；保持 UDS 行为与测试 |
 | 测试 | `tests/` | 覆盖 BootTable 校验、PBL/SBL 裁剪链接、刷写流程、零外设路径、BootManager、ISO-TP；只改 tests |
 | 构建集成 | `CMakeLists.txt` | CMake + GCC 主机测试与 ARM 交叉目标；不得恢复 Makefile；验证两套裁剪源码清单 |

@@ -18,6 +18,10 @@
 #define ISOTP_FC_CTS            0x00U
 #define ISOTP_FC_WT             0x01U
 #define ISOTP_FC_OVERFLOW       0x02U
+/* Separation time requested from the tester for consecutive frames (ms).  Must
+ * be larger than the PBL polling period (boot loop: 2 ms), otherwise a burst of
+ * CFs is overwritten in the single FlexCAN RX mailbox and the block is lost. */
+#define ISOTP_RX_STMIN_MS       5U
 
 #define ISOTP_SF_MAX_CLASSIC    7U
 #define ISOTP_SF_MAX_FD         62U
@@ -210,7 +214,7 @@ static void isotp_handle_first_frame(isotp_channel_t *channel,
     if (channel->rx_pos >= channel->rx_len) {
         channel->rx_state = (uint8_t)ISOTP_RX_COMPLETE;
     } else {
-        (void)isotp_send_flow_control(channel, ISOTP_FC_CTS, 0U, 0U);
+        (void)isotp_send_flow_control(channel, ISOTP_FC_CTS, 0U, ISOTP_RX_STMIN_MS);
     }
 }
 

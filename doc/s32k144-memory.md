@@ -128,7 +128,7 @@ SRAM_L (0x1FFF8000 .. 0x1FFFFFFF)       SRAM_U (0x20000000 .. 0x20007FFF)
 
 - PBL 校验 App 向量表：MSP 非零、8 字节对齐、`msp - 4` 的 4 字节范围合法 RAM；PC bit0=1（Thumb），`pc & ~1` 位于该 App 槽位 `[base, base+size)`。
 - PBL 校验 SBL 向量表：MSP 同上；PC bit0=1，`pc & ~1` 位于 `[ABOOT_SBL_BASE, ABOOT_SBL_BASE + size)`，且 MSP 指向合法 RAM。
-- S32K144 `hal_ram_range_valid` 拒绝跨 SRAM_L/SRAM_U 边界的范围（详见 `aboot/pal/s32k144/hal_memory_s32k144.c`）。
+- S32K144 `hal_ram_range_valid` 拒绝跨 SRAM_L/SRAM_U 边界的范围（详见 `aboot/hal/pal/s32k144/hal_memory_s32k144.c`）。
 
 ---
 
@@ -201,7 +201,7 @@ SRAM_L (0x1FFF8000 .. 0x1FFFFFFF)       SRAM_U (0x20000000 .. 0x20007FFF)
 | 擦写前准备 | `hal_flash_prepare()`：关闭 MSCM OCMDR[0]/[1] 的 OCM1 预取位（bits5:4=3） |
 | 写范围保护 | SBL `BootTable` enabled 段；PBL 永不擦写 Flash；持久化扇区仅 `boot_persist` 访问 |
 | 时钟 | SIRC 8 MHz；CPU/BUS 分频 `/1`；PCC：FTFC/FlexCAN0 选择 SIRC 并开 CGC，PORTD/PORTE 开 CGC |
-| CAN0 引脚 | PTE4 = RX、PTE5 = TX（ALT5）；PTD0 GPIO 输出高（收发器控制，按硬件原理图确认） |
+| CAN0 引脚 | PTE4 = RX、PTE5 = TX（ALT5）；PTD0、PTE0 为 TJA1050 STB，GPIO 输出低（低=正常收发，高=待机） |
 | FlexCAN0 位时序 | 500 kbps，PRESDIV=0（/1），PROPSEG=4、PSEG1=4、PSEG2=4、RJW=3、CLKSRC=1；总 16 tq |
 | 看门狗 | WDOG 基址 `0x40052000`；正常启动路径不触碰；仅刷写模式按 `ABOOT_WDOG_ENABLE` 初始化/喂狗 |
 | 持久化 | 默认关闭；启用后使用 `0x7F000` 扇区，仅 RAM SBL 保存/擦除，PBL 启动仅读加载 |

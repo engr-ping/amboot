@@ -51,7 +51,13 @@
 #define ABOOT_SBL_SIZE                   0x00004000UL
 
 /* Default clock tree: SIRC 8 MHz, bus clock 8 MHz (divided by 1). */
+#ifdef ABOOT_CLOCK_MCAL_PLL48
+/* PBL clock tree through MCAL: SOSC 8 MHz -> SPLL -> core/bus 48 MHz. */
+#define ABOOT_CPU_CLOCK_HZ               48000000UL
+#define ABOOT_BUS_CLOCK_HZ               48000000UL
+#else
 #define ABOOT_CPU_CLOCK_HZ               8000000UL
 #define ABOOT_BUS_CLOCK_HZ               8000000UL
+#endif
 
 #endif /* ABOOT_CONFIG_S32K144_H */

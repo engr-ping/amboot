@@ -28,7 +28,7 @@
 | 模块 | PBL（Flash 0x0，常驻） | SBL（RAM 0x1FFF8000，按需调用） | App（`amboot/app`） |
 |---|---|---|---|
 | UDS / ISO-TP（`protocol/*`） | **包含**（全部 UDS） | **排除**（C9） | App 业务诊断（不含刷写服务） |
-| Flash 驱动（`core/flash_engine.c`、`pal/.../hal_flash_s32k144.c`） | **排除**（C10） | **包含** | 排除 |
+| Flash 驱动（`core/flash_engine.c`、`hal/pal/.../hal_flash_s32k144.c`） | **排除**（C10） | **包含** | 排除 |
 | Flash 表（`sbl/boot_table.c`） | **排除** | **包含** | 排除 |
 | SBL 函数表（`sbl/sbl_api.c`） | 排除 | **包含** | 排除 |
 | SBL 镜像下载与校验（`core/sbl_loader.c`） | **包含** | 排除 | 排除 |
@@ -36,7 +36,7 @@
 | 启动决策（`core/boot_main.c`） | **包含** | 仅刷写模式辅助部分（如 `#if` 裁剪后的初始化） | 排除 |
 | BootManager（`core/boot_manager.c`） | 包含 | 排除（SBL 不访问 BootManager，见 architecture §9.2） | 包含（`aboot_app_*` 所需） |
 | 持久化（`core/boot_persist.c`） | 只读加载 | 保存 / 擦除（经 SBL 函数表暴露） | 排除 |
-| 通用（`core/crc32.c`、`pal/common/hal_crc_sw.c`） | 包含 | 包含 | 排除 |
+| 通用（`core/crc32.c`、`hal/pal/common/hal_crc_sw.c`） | 包含 | 包含 | 排除 |
 | 公共 PAL（时钟、引脚、时基、中断、看门狗、系统） | 包含 | 仅 Flash 所需部分（中断屏蔽、内存访问、系统相关） | 仅 `hal_system` |
 
 ### 1.2 目标源码清单（架构基线）
@@ -50,11 +50,11 @@ sbl/boot_table.c
 core/flash_engine.c
 core/boot_persist.c            （保存 / 擦除部分，ABOOT_TARGET_SBL 裁剪）
 core/crc32.c
-pal/common/hal_crc_sw.c
-pal/s32k144/hal_flash_s32k144.c
-pal/s32k144/hal_irq_s32k144.c   （FTFC 命令期间屏蔽中断）
-pal/s32k144/hal_memory_s32k144.c
-pal/s32k144/hal_system_s32k144.c
+hal/pal/common/hal_crc_sw.c
+hal/pal/s32k144/hal_flash_s32k144.c
+hal/pal/s32k144/hal_irq_s32k144.c   （FTFC 命令期间屏蔽中断）
+hal/pal/s32k144/hal_memory_s32k144.c
+hal/pal/s32k144/hal_system_s32k144.c
 ```
 
 PBL 目标链接清单（不含 Flash 驱动与 BootTable）：
@@ -72,15 +72,15 @@ protocol/boot_protocol.c
 protocol/flash_service.c       （PBL 侧：把 UDS 转换为 SBL 函数调用）
 protocol/isotp.c
 protocol/uds_server.c
-pal/common/hal_crc_sw.c
-pal/s32k144/hal_clock_s32k144.c
-pal/s32k144/hal_comm_s32k144.c
-pal/s32k144/hal_irq_s32k144.c
-pal/s32k144/hal_memory_s32k144.c
-pal/s32k144/hal_pinmux_s32k144.c
-pal/s32k144/hal_system_s32k144.c
-pal/s32k144/hal_time_s32k144.c
-pal/s32k144/hal_wdog_s32k144.c
+hal/pal/common/hal_crc_sw.c
+hal/pal/s32k144/hal_clock_s32k144.c
+hal/pal/s32k144/hal_comm_s32k144.c
+hal/pal/s32k144/hal_irq_s32k144.c
+hal/pal/s32k144/hal_memory_s32k144.c
+hal/pal/s32k144/hal_pinmux_s32k144.c
+hal/pal/s32k144/hal_system_s32k144.c
+hal/pal/s32k144/hal_time_s32k144.c
+hal/pal/s32k144/hal_wdog_s32k144.c
 ```
 
 ### 1.3 当前实现与目标的差距（待办）
@@ -118,7 +118,7 @@ cmake -S . -B build -DABOOT_BUILD_ARM=ON
 cmake --build build --target arm-sbl
 ```
 
-`arm-sbl` 是独立的 custom target，只编译 SBL 源文件，不需要先构建 PBL 或 App。修改 `sbl/` 或 SBL 使用的 `core/`、`pal/` 源文件后执行同一条命令即可重新生成 SBL。
+`arm-sbl` 是独立的 custom target，只编译 SBL 源文件，不需要先构建 PBL 或 App。修改 `sbl/` 或 SBL 使用的 `core/`、`hal/pal/` 源文件后执行同一条命令即可重新生成 SBL。
 
 生成产物（默认位于 `aboot/build/arm/`）：
 

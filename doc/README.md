@@ -48,11 +48,11 @@ aboot/
 ├── include/aboot/         # 公共配置、核心接口与 BootTable 定义
 ├── core/                  # L3 平台无关核心：启动决策、BootManager、App 表、Flash 引擎、SBL 加载
 ├── protocol/              # L4 协议层（仅 PBL）：ISO-TP、UDS 服务、刷写请求转换
-├── hal/                   # L1 HAL 接口头
-├── pal/
-│   ├── common/            # 通用软件 CRC32 HAL
-│   ├── sim/               # 主机模拟 PAL（Flash/RAM/CAN/时间/初始化计数）
-│   └── s32k144/           # S32K144 PAL：FTFC、FlexCAN、时钟、引脚、SysTick、WDOG、Retention
+├── hal/                   # L1 HAL 接口头 + L2 平台适配层
+│   └── pal/
+│       ├── common/        # 通用软件 CRC32 HAL
+│       ├── sim/           # 主机模拟 PAL（Flash/RAM/CAN/时间/初始化计数）
+│       └── s32k144/       # S32K144 MCAL 封装：Mcu、Port、Can、Fls、Wdog、时基、中断、系统
 ├── pbl/                   # PBL 启动文件与链接脚本
 ├── sbl/                   # SBL：Flash 驱动与 Flash 表（sbl_api.c、boot_table.c）、函数表启动文件与链接脚本
 ├── tests/                 # 主机模拟 CTest 测试
@@ -73,3 +73,6 @@ aboot/
 | C8 | 分层可移植：核心不直接访问寄存器，平台差异封装在 HAL/PAL |
 
 详细约束与设计说明见 [architecture.md](architecture.md) 和项目根目录 `.agent/agent.md`。
+
+
+MCU CAN0,PCB CAN1

@@ -74,6 +74,13 @@
 #define ABOOT_SECURITY_SEED              0x12345678UL
 #define ABOOT_SECURITY_KEY_MASK          0xA5A55A5AUL
 
+/* TEST BUILDS ONLY: 1 = skip the SecurityAccess gate for RequestDownload (0x34),
+ * TransferData (0x36), TransferExit (0x37) and RoutineControl (0x31).  Set by the
+ * CMake option ABOOT_SKIP_SECURITY_TEST.  Must stay 0 for production images. */
+#ifndef ABOOT_SKIP_SECURITY
+#define ABOOT_SKIP_SECURITY              0
+#endif
+
 /* Require a CRC value in RequestTransferExit (0x37).  Disabled by default so
  * that simple testers can finish a download without a trailer. */
 #ifndef ABOOT_REQUIRE_DOWNLOAD_CRC

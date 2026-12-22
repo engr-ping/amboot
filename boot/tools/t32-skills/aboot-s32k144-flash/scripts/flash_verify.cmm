@@ -26,7 +26,7 @@
 ;   noprog  1 = verify only, no programming                   (default 0)
 ;
 ; Example:
-; { "image": "D:/500-project/101-pesionProject/amboot/aboot/s32ds/aboot_pbl/Debug_FLASH/aboot_pbl.elf", "noprog": "1" }
+; { "image": "D:/500-project/101-pesionProject/amboot/boot/build/arm/aboot-pbl.elf", "noprog": "1" }
 ;
 ; Prerequisites: S32K144 board, debug cable on J14 (SWD), no other debugger session.
 

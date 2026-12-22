@@ -1,6 +1,6 @@
 # aboot 移植指南
 
-本文档说明如何把 `aboot` 移植到新的 MCU/硬件平台。核心原则：**只改 L1/L2（配置、PAL、链接脚本、启动文件），不修改 L3 核心逻辑**；所有寄存器访问限制在 `pal/<platform>/`；移植完成后必须验证约束 C1–C8。S32K144 作为参考平台给出具体参数。
+本文档说明如何把 `aboot` 移植到新的 MCU/硬件平台。核心原则：**只改 L1/L2（配置、PAL、链接脚本、启动文件），不修改 L3 核心逻辑**；所有寄存器访问限制在 `hal/pal/<platform>/`；移植完成后必须验证约束 C1–C8。S32K144 作为参考平台给出具体参数。
 
 ---
 
@@ -15,7 +15,7 @@
 - [ ] 实现 `hal_set_vtor` / `hal_set_msp` / `hal_branch_to` 跳转契约
 - [ ] 提供刷写模式外设初始化序列（`hal_clock_init`、`hal_pinmux_init`、`hal_time_init`、`hal_irq_init`、`hal_comm_init`、`hal_wdog_init`、`hal_flash_init`）
 - [ ] 验证正常启动路径下所有外设寄存器保持复位值（零外设初始化）
-- [ ] 提供 CRC32 与可选签名校验实现（可复用 `pal/common/hal_crc_sw.c` 或覆盖为硬件 CRC）
+- [ ] 提供 CRC32 与可选签名校验实现（可复用 `hal/pal/common/hal_crc_sw.c` 或覆盖为硬件 CRC）
 - [ ] 链接脚本双端保留 `BOOT_MGR`（`.boot_mgr` `NOLOAD`），启动文件不把 VTOR 写 0 后不恢复
 - [ ] 掉电场景启用持久化扇区，并实现 PBL 启动读取 / RAM SBL 跳转前保存写回
 - [ ] 主机模拟测试全部通过；交叉编译 PBL 与 SBL 镜像并检查尺寸/向量表/链接地址
@@ -110,7 +110,7 @@
 
 ## 3. HAL 接口清单与实现职责
 
-所有接口声明位于 `aboot/hal/`，平台实现放在 `aboot/pal/<platform>/`。除 `hal_crc32` 外，下表接口的**唯一实现**应由目标 PAL 提供；主机模拟实现放在 `pal/sim/`。
+所有接口声明位于 `aboot/hal/`，平台实现放在 `aboot/hal/pal/<platform>/`。除 `hal_crc32` 外，下表接口的**唯一实现**应由目标 PAL 提供；主机模拟实现放在 `hal/pal/sim/`。
 
 ### 3.1 Flash：`hal_flash.h`
 
@@ -194,17 +194,17 @@ int hal_comm_recv(hal_comm_frame_t *frame, uint32_t timeout_ms);
 uint32_t hal_crc32(const uint8_t *data, uint32_t len);
 ```
 
-- 默认实现：`pal/common/hal_crc_sw.c` 调用 `core/crc32.c` 软件 IEEE 802.3 CRC32（反射多项式 `0xEDB88320`，初值/终值 `0xFFFFFFFF`）。
-- 移植时可直接复用；若平台有硬件 CRC 且结果与 IEEE 802.3 位序/初值/终值完全一致，可在 `pal/<platform>/` 覆盖实现（并从构建中移除或弱化公共实现），主机模拟与目标平台必须通过相同测试向量。
+- 默认实现：`hal/pal/common/hal_crc_sw.c` 调用 `core/crc32.c` 软件 IEEE 802.3 CRC32（反射多项式 `0xEDB88320`，初值/终值 `0xFFFFFFFF`）。
+- 移植时可直接复用；若平台有硬件 CRC 且结果与 IEEE 802.3 位序/初值/终值完全一致，可在 `hal/pal/<platform>/` 覆盖实现（并从构建中移除或弱化公共实现），主机模拟与目标平台必须通过相同测试向量。
 
 ---
 
 ## 4. 实现 PAL 文件
 
-在 `aboot/pal/<platform>/` 下按模块创建实现文件，例如：
+在 `aboot/hal/pal/<platform>/` 下按模块创建实现文件，例如：
 
 ```text
-aboot/pal/<platform>/
+aboot/hal/pal/<platform>/
 ├── hal_flash_<platform>.c     # hal_flash_*
 ├── hal_system_<platform>.c    # hal_system_*（含跳转、屏障、Retention、复位）
 ├── hal_clock_<platform>.c     # hal_clock_*
@@ -221,9 +221,9 @@ aboot/pal/<platform>/
 
 - 启动文件（汇编或 C）：最小化 Reset_Handler/向量表；配置栈顶符号（S32K144 为 `0x20008000`）；`SystemInit` 不为空时也只做 FPU/RAM 等内核级初始化；**不得**配置 SCG/PCC/PORT/WDOG，不得把 `VTOR` 写 0 后不恢复。
 - 链接脚本：PBL、各 App、SBL 分别提供（见下节）。
-- 平台层不得依赖 `core/` 的实现细节；核心不直接 `#include` 平台头文件；`pal/` 内部可使用芯片头文件或寄存器定义。
+- 平台层不得依赖 `core/` 的实现细节；核心不直接 `#include` 平台头文件；`hal/pal/` 内部可使用芯片头文件或寄存器定义。
 
-### 4.1 `pal/sim/` 主机模拟参考
+### 4.1 `hal/pal/sim/` 主机模拟参考
 
 主机模拟平台已经提供了可测试的 PAL 行为，可作为接口语义参考：
 
@@ -282,7 +282,7 @@ SECTIONS
 |---|---|
 | 时钟 | 复位默认 SIRC 8 MHz；`ABOOT_CPU_CLOCK_HZ = 8000000`、`ABOOT_BUS_CLOCK_HZ = 8000000`；正常启动路径不切换时钟，仅刷写模式 `hal_clock_init()` 确认/配置 |
 | CAN 位时序 | FlexCAN 默认 500 kbps，SIRC 8 MHz：`CTRL1` 配置 prescaler = 0，`PROPSEG`/`PSEG1`/`PSEG2` = 4，`RJW` = 3，`CLKSRC` = 1；实际写入需按参考手册字段位置与采样点核对 |
-| 引脚 | CAN0 使用 PTE4（RX）/ PTE5（TX），复用 ALT5；如板载需要收发器使能/待机控制，使用 PTD0（按硬件原理图确定有效电平与 ALT/GPIO 模式） |
+| 引脚 | CAN0 使用 PTE4（RX）/ PTE5（TX），复用 ALT5；收发器 TJA1050 的 STB 引脚由 PTD0 与 PTE0 控制（GPIO 输出，低电平=正常收发，高电平=待机） |
 | Flash 控制器 | FTFC：扇区 4 KB（`ABOOT_FLASH_SECTOR_SIZE = 0x1000`），编程短语 8 字节（`ABOOT_FLASH_WRITE_ALIGN = 8`）；擦除扇区命令 `0x09`，编程短语命令 `0x07`；擦写前通过 `hal_flash_prepare()` 关闭 OCMDR0/1 预取并处理命令完成/错误标志（使用 `ABOOT_FLASH_TIMEOUT_LOOPS` 限时）；`mark_app_valid` 在 `slot_end - 8` 编程 8 字节 `{0xFFFFFFFF, 0x55AA55AA}` |
 | RAM 区域 | SRAM_L 32 KB @ `0x1FFF8000..0x1FFFFFFF`，SRAM_U 32 KB @ `0x20000000..0x20007FFF`；`hal_ram_range_valid()` 按 `ABOOT_RAM_REGION_COUNT = 2` 分别校验，避免把非法地址/空洞当作有效 RAM；SBL 执行区为 SRAM_L 前 16 KB |
 | Retention | 软复位前通过 `hal_retention_prepare()` 清零 `SIM->CHIPCTL.SRAMU_RETEN`（bit20）；S32K144 语义下该位清零使复位后 SRAM_U 不清除（以参考手册为准），确保 `0x20000000` BootManager 跨复位保留；该操作不触碰其他外设 |

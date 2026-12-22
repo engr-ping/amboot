@@ -51,10 +51,10 @@
 | 启动决策 | `core/boot_main.c`（决策部分）、`core/app_table.c`、`core/boot_jump.c`、`core/boot_manager.c` | `core/boot_manager.c`（仅刷写模式所需部分） | SBL 不跳转、不选 App |
 | UDS / ISO-TP | `protocol/uds_server.c`、`protocol/isotp.c`、`protocol/boot_protocol.c`、`protocol/flash_service.c`（PBL 侧） | 无 | SBL 不链接 `protocol/*` |
 | SBL 镜像下载 | `core/sbl_loader.c` | 无 | |
-| Flash 驱动 | 无 | `core/flash_engine.c`、`pal/s32k144/hal_flash_s32k144.c`、`sbl/sbl_api.c` | PBL 不链接 |
+| Flash 驱动 | 无 | `core/flash_engine.c`、`hal/pal/s32k144/hal_flash_s32k144.c`、`sbl/sbl_api.c` | PBL 不链接 |
 | Flash 表 | 无 | `sbl/boot_table.c` | PBL 不链接，只通过 API 查询 |
 | 持久化 | `core/boot_persist.c`（只读加载） | `core/boot_persist.c`（保存 / 擦除） | 同一源文件按 `ABOOT_TARGET_SBL` 裁剪 |
-| 公共 | `core/crc32.c`、`include/*`、`pal/s32k144`（时钟、引脚、CAN、时基、看门狗、系统） | `core/crc32.c`、`include/*` | |
+| 公共 | `core/crc32.c`、`include/*`、`hal/pal/s32k144`（时钟、引脚、CAN、时基、看门狗、系统） | `core/crc32.c`、`include/*` | |
 
 > 当前代码尚未完全对齐本节：SBL 仍链接 `protocol/*`，`sbl/sbl_main.c` 仍运行 UDS。对齐改造见 `aboot/README.md` 的待办说明。
 
@@ -89,7 +89,7 @@
 │   - Range-checked Flash 引擎、SBL RAM 加载器、跳转契约       │
 │   - 软件 CRC32、可选持久化镜像逻辑、App 侧集成辅助           │
 ├──────────────────────────────────────────────────────────────┤
-│ L2  Platform Adaptation Layer (pal/)                         │
+│ L2  Platform Adaptation Layer (hal/pal/)                         │
 │   - Sim PAL：内存模拟 Flash/RAM、CAN 队列、初始化计数器      │
 │   - S32K144 PAL：寄存器实现、启动文件、链接脚本、Retention   │
 │   - 平台专用头文件与寄存器宏只允许出现在本层                  │
@@ -106,7 +106,7 @@
 **依赖方向**：`L5 → L4 → L3 → L2 → L1 → L0`。实现上：
 
 - L3 核心通过 `hal/*.h` 声明的抽象接口访问硬件，不直接访问任何寄存器，也不 `#include` 平台芯片头文件（如 `S32K144.h`）。
-- L1 是接口头文件集合；具体实现位于 L2（`pal/sim/`、`pal/s32k144/`），由构建时选择的平台宏决定链接哪一份。
+- L1 是接口头文件集合；具体实现位于 L2（`hal/pal/sim/`、`hal/pal/s32k144/`），由构建时选择的平台宏决定链接哪一份。
 - L4 只调用 L3 的 `flash_engine_*`、`sbl_loader_*`、`boot_mgr_*`、`boot_persist_*` 等接口与 L1 通信/时间接口。
 - App 侧只需集成 `boot_manager`/`aboot_app` 与 HAL 实现（以及自己的链接脚本），不依赖协议层。
 - 编译器扩展（`__attribute__`、内联汇编等）集中在 `include/aboot/compiler.h` 与 PAL 中，核心保持 GCC/Clang 可编译（这是相对严格 MISRA-C:2012 的显式偏差）。
@@ -131,9 +131,9 @@
 | L4 | `protocol/flash_service.c` | 下载会话状态：RequestDownload 参数、TransferData 8 字节短语暂存与补齐、完整性/CRC 校验、擦除与例程动作 |
 | L4 | `protocol/uds_server.c` | UDS 服务分发、会话与安全状态、S3 定时、负响应/NRC 0x78、延迟动作（复位） |
 | L1 | `hal/*.h` | Flash、系统控制、时钟、引脚、通信、时间、看门狗、中断、RAM、CRC 抽象接口 |
-| L2 | `pal/common/hal_crc_sw.c` | 软件 CRC HAL 默认实现（可被平台硬件 CRC 覆盖） |
-| L2 | `pal/sim/*` | 主机模拟：`g_flash[]`/`g_ram[]`、CAN 收发队列、时间可推进、控制转移 hook、外设初始化计数器（验证正常路径零初始化） |
-| L2 | `pal/s32k144/*` | S32K144 实现：FTFC Flash、CAN、时钟/引脚、Retention、启动文件、PBL/SBL/App 链接脚本 |
+| L2 | `hal/pal/common/hal_crc_sw.c` | 软件 CRC HAL 默认实现（可被平台硬件 CRC 覆盖） |
+| L2 | `hal/pal/sim/*` | 主机模拟：`g_flash[]`/`g_ram[]`、CAN 收发队列、时间可推进、控制转移 hook、外设初始化计数器（验证正常路径零初始化） |
+| L2 | `hal/pal/s32k144/*` | S32K144 实现：FTFC Flash、CAN、时钟/引脚、Retention、启动文件、PBL/SBL/App 链接脚本 |
 | L2 | `pbl/`、`sbl/` | PBL 启动/链接入口；SBL 入口与链接脚本（固定链接到 `0x1FFF8000`） |
 | App | `amboot/app`（独立工程） | App 参考实现：1 s 后确认启动、请求升级后复位；不含刷写服务 |
 | 测试 | `tests/` | 主机模拟测试，覆盖 BootManager、App 选择、零外设路径、Flash 保护、SBL、ISO-TP/UDS |

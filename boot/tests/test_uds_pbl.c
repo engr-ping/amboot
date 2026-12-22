@@ -453,8 +453,42 @@ static int test_reset_and_abort(void)
     return 0;
 }
 
+static int test_routine_precheck(void)
+{
+    uint8_t req[4];
+    uds_test_message_t resp;
+    static const uint8_t expect[5] = { 0x71U, 0x01U, 0x02U, 0x03U, 0x00U };
+
+    setup_pbl();
+
+    /* 31 01 02 03 is allowed in the default session without SecurityAccess. */
+    req[0] = 0x31U;
+    req[1] = 0x01U;
+    req[2] = 0x02U;
+    req[3] = 0x03U;
+    TEST_CHECK(uds_test_transact(req, 4U, &resp) == 0);
+    TEST_CHECK(resp.len == 5U && memcmp(resp.data, expect, 5U) == 0);
+
+    /* Same in the extended session. */
+    req[0] = 0x10U;
+    req[1] = 0x03U;
+    TEST_CHECK(uds_test_transact(req, 2U, &resp) == 0);
+    TEST_CHECK(resp.len == 2U && resp.data[0] == 0x50U);
+    req[0] = 0x31U;
+    req[1] = 0x01U;
+    req[2] = 0x02U;
+    req[3] = 0x03U;
+    TEST_CHECK(uds_test_transact(req, 4U, &resp) == 0);
+    TEST_CHECK(resp.len == 5U && memcmp(resp.data, expect, 5U) == 0);
+
+    return 0;
+}
+
 int main(void)
 {
+    if (test_routine_precheck() != 0) {
+        return 1;
+    }
     if (test_session_security_dids() != 0) {
         return 1;
     }
