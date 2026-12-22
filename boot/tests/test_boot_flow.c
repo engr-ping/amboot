@@ -81,6 +81,20 @@ int main(void)
     aboot_app_request_upgrade();
     TEST_CHECK(boot_mgr_get_upgrade_request(&value));
     TEST_CHECK(value == ABOOT_BOOT_REQ_UPGRADE);
+    TEST_CHECK(boot_mgr_get_reset_response(&value));
+    TEST_CHECK(value == ABOOT_BOOT_RESET_RSP_NONE);
+
+    /* Reset-to-boot records the deferred 0x11 response; a generic upgrade
+     * request clears it again. */
+    aboot_app_request_reset_to_boot(ABOOT_BOOT_RESET_RSP_HARD);
+    TEST_CHECK(boot_mgr_get_upgrade_request(&value));
+    TEST_CHECK(value == ABOOT_BOOT_REQ_UPGRADE);
+    TEST_CHECK(boot_mgr_get_reset_response(&value));
+    TEST_CHECK(value == ABOOT_BOOT_RESET_RSP_HARD);
+    aboot_app_request_upgrade();
+    TEST_CHECK(boot_mgr_get_reset_response(&value));
+    TEST_CHECK(value == ABOOT_BOOT_RESET_RSP_NONE);
+    TEST_CHECK(boot_mgr_set_upgrade_request(ABOOT_BOOT_REQ_UPGRADE));
 
     /* Upgrade request enters flash mode without touching app attempts. */
     TEST_CHECK(boot_decide(&index) == ABOOT_DECISION_FLASH);

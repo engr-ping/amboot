@@ -82,7 +82,7 @@
 
 注意事项：
 
-- `ABOOT_BOOT_MGR_ADDR` 必须是链接脚本中 `BOOT_MGR` 区域的起始地址，长度固定 `ABOOT_BOOT_MGR_SIZE = 64`；与 `include/aboot/boot_manager.h` 中 `BootManager_t` 大小一致（`reserved[8]` 填充）。
+- `ABOOT_BOOT_MGR_ADDR` 必须是链接脚本中 `BOOT_MGR` 区域的起始地址，长度固定 `ABOOT_BOOT_MGR_SIZE = 64`；与 `include/aboot/boot_manager.h` 中 `BootManager_t` 大小一致（含 `reset_response` 成对字段，`reserved[6]` 填充）。
 - `ABOOT_PERSIST_ADDR/SIZE` 即使不启用持久化也要定义合法值（且不与 App 槽位重叠），因为 `app_table_init()` 会用它们校验槽位范围；若不使用持久化，可将该区域从 App 槽位之外保留。
 - `ABOOT_APP_COUNT` 当前 `app_table.c` 支持最多 3 个槽位（APP0/APP1/APP2，且 `<= ABOOT_MAX_APPS = 8`）；若需超过 3 个槽位，扩展 `app_table.c` 的静态表初始化并保持 `aboot_config.h` 的 `ABOOT_MAX_APPS` 限制。
 - `ABOOT_RAM_L_*` / `ABOOT_RAM_U_*` 等 RAM 区域需在 `hal_ram_range_valid()` 中逐区校验，不假设区域连续。

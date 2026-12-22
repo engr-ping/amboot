@@ -15,6 +15,18 @@ void aboot_app_boot_confirm(void)
 void aboot_app_request_upgrade(void)
 {
     /* The next reset enters flash mode.  The application must not erase the
-     * persistent sector itself. */
+     * persistent sector itself.  A generic jump has no deferred 0x11
+     * response, so discard any stale pending response. */
+    boot_mgr_clear_reset_response();
+    (void)boot_mgr_set_upgrade_request(ABOOT_BOOT_REQ_UPGRADE);
+}
+
+void aboot_app_request_reset_to_boot(uint32_t reset_type)
+{
+    /* Publish the pending 0x11 response before the upgrade request so that the
+     * PBL sees a complete request once it enters flash mode. */
+    if (!boot_mgr_set_reset_response(reset_type)) {
+        boot_mgr_clear_reset_response();
+    }
     (void)boot_mgr_set_upgrade_request(ABOOT_BOOT_REQ_UPGRADE);
 }

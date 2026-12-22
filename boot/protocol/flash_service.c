@@ -419,8 +419,41 @@ flash_service_result_t flash_service_erase(const uint8_t *params,
     flash_service_abort();
 
 #if ABOOT_IS_PBL
-    (void)params;
-    result = FLASH_SERVICE_ERR_RANGE;
+    {
+        const sbl_api_t *api = sbl_loader_api();
+        bool erased_any = false;
+
+        if (api == 0) {
+            return FLASH_SERVICE_ERR_SEQUENCE;
+        }
+        if (params_len == 1U) {
+            int32_t sbl_result = api->erase_segment((uint32_t)params[0]);
+
+            if (sbl_result == SBL_ERR_RANGE) {
+                return FLASH_SERVICE_ERR_PARAM;
+            }
+            if (sbl_result != SBL_OK) {
+                return FLASH_SERVICE_ERR_FLASH;
+            }
+        } else {
+            uint32_t i;
+
+            for (i = 0U; i < ABOOT_BOOT_TABLE_MAX_ENTRIES; i++) {
+                int32_t sbl_result = api->erase_segment(i);
+
+                if (sbl_result == SBL_ERR_RANGE) {
+                    continue;
+                }
+                if (sbl_result != SBL_OK) {
+                    return FLASH_SERVICE_ERR_FLASH;
+                }
+                erased_any = true;
+            }
+            if (!erased_any) {
+                return FLASH_SERVICE_ERR_PARAM;
+            }
+        }
+    }
 #else
     if (params_len == 1U) {
         uint32_t index = (uint32_t)params[0];

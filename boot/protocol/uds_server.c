@@ -37,6 +37,10 @@
 #define UDS_SF_PROGRAMMING        0x02U
 #define UDS_SF_EXTENDED           0x03U
 
+#define UDS_RESET_HARD            0x01U
+#define UDS_RESET_KEY_OFF_ON      0x02U
+#define UDS_RESET_SOFT            0x03U
+
 #define UDS_ROUTINE_ERASE         0xFF00U
 #define UDS_ROUTINE_CHECK         0xFF01U
 #define UDS_ROUTINE_ERASE_APP     0xFF02U
@@ -469,14 +473,18 @@ static void uds_routine_control(const uint8_t *req, uint32_t len)
     params_len = len - 4U;
 
     if (rid == UDS_ROUTINE_ERASE || rid == UDS_ROUTINE_ERASE_APP) {
-#if ABOOT_IS_PBL
-        uds_send_nrc(UDS_SID_ROUTINE, UDS_NRC_CONDITIONS_NOT_CORRECT);
-        return;
-#else
         if (params_len > 1U) {
             uds_send_nrc(UDS_SID_ROUTINE, UDS_NRC_INCORRECT_LENGTH);
             return;
         }
+#if ABOOT_IS_PBL
+        /* PBL calls the RAM SBL to erase App segments.  The SBL must be
+         * loaded and validated first. */
+        if (sbl_loader_api() == 0) {
+            uds_send_nrc(UDS_SID_ROUTINE, UDS_NRC_CONDITIONS_NOT_CORRECT);
+            return;
+        }
+#else
         if (params_len == 1U) {
             const BootTableEntry_t *desc =
                 boot_table_get((uint32_t)params[0]);
@@ -486,9 +494,14 @@ static void uds_routine_control(const uint8_t *req, uint32_t len)
                 return;
             }
         }
+#endif
 
         uds_send_pending(UDS_SID_ROUTINE);
         result = flash_service_erase(params, params_len);
+        if (result == FLASH_SERVICE_ERR_SEQUENCE) {
+            uds_send_nrc(UDS_SID_ROUTINE, UDS_NRC_CONDITIONS_NOT_CORRECT);
+            return;
+        }
         if (result == FLASH_SERVICE_ERR_PARAM) {
             uds_send_nrc(UDS_SID_ROUTINE, UDS_NRC_REQUEST_OUT_OF_RANGE);
             return;
@@ -497,7 +510,6 @@ static void uds_routine_control(const uint8_t *req, uint32_t len)
             uds_send_nrc(UDS_SID_ROUTINE, UDS_NRC_GENERAL_PROGRAMMING_FAILURE);
             return;
         }
-#endif
     } else if (rid == UDS_ROUTINE_CHECK) {
         result = flash_service_finalize(params, params_len);
         if (result == FLASH_SERVICE_ERR_SEQUENCE) {
@@ -745,9 +757,9 @@ static void uds_ecu_reset(const uint8_t *req, uint32_t len)
     suppress = ((raw & UDS_SUPPRESS_POSITIVE) != 0U);
     reset_type = (uint8_t)(raw & 0x7FU);
 
-    if ((reset_type != 0x01U) &&
-        (reset_type != 0x02U) &&
-        (reset_type != 0x03U)) {
+    if ((reset_type != UDS_RESET_HARD) &&
+        (reset_type != UDS_RESET_KEY_OFF_ON) &&
+        (reset_type != UDS_RESET_SOFT)) {
         uds_send_nrc(UDS_SID_RESET, UDS_NRC_SUBFUNCTION_NOT_SUPPORTED);
         return;
     }
@@ -863,6 +875,24 @@ void uds_server_init(void)
 #if ABOOT_IS_PBL
     s_session = UDS_SF_DEFAULT;
     s_security_unlocked = false;
+
+    /* The application may have deferred its 0x11 positive response until
+     * after the reset.  Send it once now that the PBL transport is up. */
+    {
+        uint32_t pending_response = ABOOT_BOOT_RESET_RSP_NONE;
+
+        if (boot_mgr_get_reset_response(&pending_response) &&
+            ((pending_response == ABOOT_BOOT_RESET_RSP_HARD) ||
+             (pending_response == ABOOT_BOOT_RESET_RSP_KEY_OFF_ON) ||
+             (pending_response == ABOOT_BOOT_RESET_RSP_SOFT))) {
+            uint8_t response[2];
+
+            response[0] = (uint8_t)(UDS_SID_RESET + 0x40U);
+            response[1] = (uint8_t)pending_response;
+            uds_send(response, sizeof(response));
+            boot_mgr_clear_reset_response();
+        }
+    }
 #else
     /* The SBL continues the programming session already authorised in the
      * PBL and therefore starts unlocked. */

@@ -25,6 +25,13 @@
 #define ABOOT_BOOT_REQ_UPGRADE           0x5A5AA5A5UL
 #define ABOOT_BOOT_REQ_UPGRADE_INV       (ABOOT_BOOT_REQ_UPGRADE ^ 0xFFFFFFFFUL)
 
+/* Pending UDS 0x11 positive response that the PBL sends after resetting into
+ * flash mode.  The values are the ECUReset sub-function bytes. */
+#define ABOOT_BOOT_RESET_RSP_NONE        0x00000000UL
+#define ABOOT_BOOT_RESET_RSP_HARD        0x00000001UL
+#define ABOOT_BOOT_RESET_RSP_KEY_OFF_ON  0x00000002UL
+#define ABOOT_BOOT_RESET_RSP_SOFT        0x00000003UL
+
 #define ABOOT_BOOT_MAX_ATTEMPTS          3U
 
 /* PBL start-up window: the upgrade flag is checked every 1 ms tick for this

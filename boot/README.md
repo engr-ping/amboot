@@ -190,7 +190,18 @@ void app_request_firmware_upgrade(void)
     aboot_app_request_upgrade();
     /* 调用平台软复位，例如 NVIC_SystemReset() 或 hal_system_reset() */
 }
+
+/* 3) 收到 UDS 0x11 ECUReset 时调用，然后软复位。
+ *    默认由 PBL 在进入刷写模式后发送一次 0x51 <sub>；reset_type 取
+ *    ABOOT_BOOT_RESET_RSP_HARD / ABOOT_BOOT_RESET_RSP_SOFT。 */
+void app_handle_ecu_reset(uint32_t reset_type)
+{
+    aboot_app_request_reset_to_boot(reset_type);
+    /* 调用平台软复位 */
+}
 ```
+
+App 参考实现见仓库根目录 `amboot/app`：`App_Main.c` 调用 `aboot_app_boot_confirm()`；`uds/Uds_Reset.c` 根据 `UDS_RESET_RESPONSE_IN_BOOT`（默认 `1`）调用 `aboot_app_request_reset_to_boot()` 或 `aboot_app_request_upgrade()`。
 
 时序语义：PBL 跳转前把 `attempt_count` 加 1；App 若在 1 s 内 HardFault、看门狗复位或死机重启，计数保持递增；连续 3 次失败后该槽位耗尽，PBL 尝试下一候选或停留刷写模式。App 在 1 s 后调用 `aboot_app_boot_confirm()` 将计数清零。
 

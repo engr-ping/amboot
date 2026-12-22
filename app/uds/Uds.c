@@ -40,6 +40,9 @@ static void Uds_ResetS3Timer(void)
 
 void Uds_BootJump_Trigger(void)
 {
+    /* JumpToBoot has no deferred 0x11 response: clear any stale pending
+     * response and set the upgrade request now. */
+    aboot_app_request_upgrade();
     boot_jump_pending = true;
 }
 
@@ -174,14 +177,11 @@ void Uds_MainFunction(void)
         }
     }
 
-    /* Service the reset request (deferred until after response is sent) */
+    /* Service the reset request (deferred until after response is sent).
+     * The BootManager request was already published by the handler or by
+     * Uds_BootJump_Trigger(). */
     if (Uds_ResetRequested && !resp_pending) {
         Uds_ResetRequested = false;
-        if (Uds_BootJump_GetFlag() == UDS_BOOT_JUMP_FLAG_MAGIC) {
-            /* aboot: set the paired BootManager upgrade_request; the PBL
-             * observes it after reset and enters flash mode. */
-            aboot_app_request_upgrade();
-        }
         hal_retention_prepare();
         hal_system_reset();
     }

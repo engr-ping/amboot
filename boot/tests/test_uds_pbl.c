@@ -489,9 +489,52 @@ static int test_routine_precheck(void)
     return 0;
 }
 
+static int test_pending_reset_response(void)
+{
+    uds_test_message_t resp;
+    uint32_t value = 0U;
+
+    setup_pbl();
+    TEST_CHECK(boot_mgr_get_reset_response(&value));
+    TEST_CHECK(value == ABOOT_BOOT_RESET_RSP_NONE);
+
+    /* Deferred 0x11 01 response is emitted once on PBL start-up. */
+    TEST_CHECK(boot_mgr_set_upgrade_request(ABOOT_BOOT_REQ_UPGRADE));
+    TEST_CHECK(boot_mgr_set_reset_response(ABOOT_BOOT_RESET_RSP_HARD));
+    uds_server_init();
+    TEST_CHECK(uds_test_read_response(&resp) == 0);
+    TEST_CHECK(resp.len == 2U && resp.data[0] == 0x51U &&
+               resp.data[1] == 0x01U);
+    TEST_CHECK(boot_mgr_get_reset_response(&value));
+    TEST_CHECK(value == ABOOT_BOOT_RESET_RSP_NONE);
+    TEST_CHECK(boot_mgr_get_upgrade_request(&value));
+    TEST_CHECK(value == ABOOT_BOOT_REQ_UPGRADE);
+
+    uds_server_init();
+    TEST_CHECK(uds_test_read_response(&resp) != 0);
+
+    /* Deferred 0x11 03 response. */
+    TEST_CHECK(boot_mgr_set_reset_response(ABOOT_BOOT_RESET_RSP_SOFT));
+    uds_server_init();
+    TEST_CHECK(uds_test_read_response(&resp) == 0);
+    TEST_CHECK(resp.len == 2U && resp.data[0] == 0x51U &&
+               resp.data[1] == 0x03U);
+    TEST_CHECK(boot_mgr_get_reset_response(&value));
+    TEST_CHECK(value == ABOOT_BOOT_RESET_RSP_NONE);
+
+    /* No pending response: start-up stays silent. */
+    uds_server_init();
+    TEST_CHECK(uds_test_read_response(&resp) != 0);
+
+    return 0;
+}
+
 int main(void)
 {
     if (test_routine_precheck() != 0) {
+        return 1;
+    }
+    if (test_pending_reset_response() != 0) {
         return 1;
     }
     if (test_session_security_dids() != 0) {

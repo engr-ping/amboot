@@ -30,6 +30,7 @@
 
 /* ECUReset sub-functions */
 #define UDS_SUB_RESET_HARD            0x01u
+#define UDS_SUB_RESET_SOFT            0x03u
 
 /* TesterPresent sub-functions */
 #define UDS_SUB_TP_ZERO               0x00u

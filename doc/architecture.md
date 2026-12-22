@@ -16,7 +16,7 @@
 |---|---|---|---|
 | **PBL** | P-Flash `0x00000000`，常驻，48 KB | 上电决策与 App 候选选择、跳转；**全部 UDS 服务**（`0x10`、`0x11`、`0x22`、`0x27`、`0x31`、`0x34`、`0x36`、`0x37`、`0x3E`）与 ISO-TP 传输；把 SBL 镜像下载到 RAM 并校验后**调用** SBL；`app_table`、BootManager | 不直接擦写或编程 Flash；不链接 Flash 驱动；不持有刷写段表 |
 | **SBL** | 由 PBL 下载到 SRAM_L `0x1FFF8000`，最大 16 KB，PBL 以函数表调用 | **Flash 驱动**：段擦除、8 字节短语编程、回读校验、写 App 有效标记；**Flash 表**：BootTable（允许擦写的段、段边界、段有效魔数）；可选持久化镜像保存 | 不实现 UDS，不处理 ISO-TP，不直接驱动 CAN；不做启动决策；不跳转 App；不接管通信 |
-| **App** | APP0/APP1/APP2 槽位（P-Flash） | 业务功能与应用层诊断（如 `0x22`、`0x3E`）；启动稳定 1 s 后 `aboot_app_boot_confirm()`；收到升级请求后 `aboot_app_request_upgrade()` 并软复位 | 不实现刷写服务（`0x34`、`0x36`、`0x37`，以及 `0x31` 的 `FF00`/`FF01`/`FF02`）；不擦写 Flash；不写持久化扇区 |
+| **App** | APP0/APP1/APP2 槽位（P-Flash） | 业务功能与应用层诊断（如 `0x11`、`0x22`、`0x31`、`0x3E`）；启动稳定 1 s 后 `aboot_app_boot_confirm()`；收到升级/复位请求后写 BootManager 并软复位，默认由 PBL 在复位后发送 `0x11` 正响应 `0x51 <sub>` | 不实现刷写服务（`0x34`、`0x36`、`0x37`，以及 `0x31` 的 `FF00`/`FF01`/`FF02`）；不擦写 Flash；不写持久化扇区 |
 
 ### 0.2 调用关系
 
@@ -75,7 +75,7 @@
 ┌──────────────────────────────────────────────────────────────┐
 │ L5  Application (App0 / App1 / App2 ...)                     │
 │   - 启动并稳定运行 1 s 后调用 aboot_app_boot_confirm()       │
-│   - 需要升级时调用 aboot_app_request_upgrade() 后软复位      │
+│   - 升级/0x11 复位时写 BootManager 后软复位（默认延迟 0x51）│
 ├──────────────────────────────────────────────────────────────┤
 │ L4  Protocol Layer (protocol/)                               │
 │   - ISO-TP (ISO 15765-2)：SF/FF/CF/FC，经典 CAN / 可选 FD     │
@@ -118,7 +118,7 @@
 | 层 | 模块/文件 | 职责 |
 |---|---|---|
 | L3 | `core/boot_main.c` | `boot_decide()` 纯决策：判断升级请求、选择候选、更新计数与当前 App；`boot_main()` 总入口；`boot_main_step()` 状态机；`boot_flash_mode_init()`/`boot_flash_mode_step()` 刷写入口；弱定义 `boot_protocol_init/poll` 便于无协议单元测试 |
-| L3 | `core/boot_manager.c` | 定义 `.boot_mgr` 段中的 `g_boot_mgr`；成对读写（反码优先 + DMB）；结构体有效性与逐字段修复；升级请求/当前 App/尝试计数访问 |
+| L3 | `core/boot_manager.c` | 定义 `.boot_mgr` 段中的 `g_boot_mgr`；成对读写（反码优先 + DMB）；结构体有效性与逐字段修复；升级请求/当前 App/尝试计数/待发 `0x51` 响应访问 |
 | L3 | `core/app_table.c` | PBL 专用：静态 `g_app_table`（优先级顺序）；初始化校验（4 KB 对齐、范围、不与 PBL/持久化扇区重叠、槽位互不重叠）；签名与向量表校验；候选选择；RAM 耗尽位图 |
 | L3/SBL | `sbl/boot_table.c` | SBL 专用：内嵌 `BootTable`，定义 SBL 允许擦写的 Flash 段；提供表有效性、条目查找和地址范围匹配；PBL 不链接该文件 |
 | L3 | `core/boot_jump.c` | 再次校验 App 向量表（MSP/PC），关中断、写 VTOR、DMB/ISB、设 MSP、跳转；不初始化任何外设 |
@@ -126,7 +126,7 @@
 | L3 | `core/sbl_loader.c` | 接收 SBL 镜像到 SRAM_L 执行窗口；顺序写校验；CRC 与函数表头校验；校验后交由 SBL 函数表调用（不跳转） |
 | L3 | `core/boot_persist.c` | 可选持久化镜像（默认关闭）：有效性校验、读到 RAM 镜像、从 RAM SBL 保存、擦除 |
 | L3 | `core/crc32.c` | 软件按位 CRC32（IEEE 802.3 反射多项式 `0xEDB88320`），代码体积小、无查表 |
-| L3 | `core/aboot_app.c` | App 侧 `aboot_app_boot_confirm()`（清零 `attempt_count`）与 `aboot_app_request_upgrade()`（置升级请求） |
+| L3 | `core/aboot_app.c` | App 侧 `aboot_app_boot_confirm()`（清零 `attempt_count`）、`aboot_app_request_upgrade()`（置升级请求并清除待发响应）与 `aboot_app_request_reset_to_boot()`（置升级请求并登记延迟 `0x51 <sub>`） |
 | L4 | `protocol/isotp.c` | ISO 15765-2 传输层：单帧/首帧/连续帧/流控；接收非阻塞状态机；发送阻塞；经典 CAN 与 CAN-FD |
 | L4 | `protocol/flash_service.c` | 下载会话状态：RequestDownload 参数、TransferData 8 字节短语暂存与补齐、完整性/CRC 校验、擦除与例程动作 |
 | L4 | `protocol/uds_server.c` | UDS 服务分发、会话与安全状态、S3 定时、负响应/NRC 0x78、延迟动作（复位） |
@@ -200,7 +200,8 @@ PBL 与每个 App 的链接脚本**必须**同时满足：
 | `0x08` | `upgrade_request` / `upgrade_request_inv` | 升级请求：`ABOOT_BOOT_REQ_NONE (0x0)` 或 `ABOOT_BOOT_REQ_UPGRADE (0x5A5AA5A5)` |
 | `0x10` | `active_app_index` / `active_app_index_inv` | 当前尝试的 App 索引；无效值 `ABOOT_BOOT_MGR_INVALID_APP (0xFFFFFFFF)` |
 | `0x18` | `attempt_count` / `attempt_count_inv` | 唯一失败计数，范围 `0..3` |
-| `0x20` | `reserved[8]` | 填充至 64 字节，防止结构体尺寸漂移 |
+| `0x20` | `reset_response` / `reset_response_inv` | 复位进入刷写模式后由 PBL 补发的 `0x11` 正响应子功能：`ABOOT_BOOT_RESET_RSP_NONE (0)` / `HARD (1)` / `KEY_OFF_ON (2)` / `SOFT (3)`；无待发响应为 `NONE` |
+| `0x28` | `reserved[6]` | 填充至 64 字节，防止结构体尺寸漂移 |
 
 魔数选用高熵交替位，避开 `0x00000000`、`0xFFFFFFFF`、`0xDEADBEEF` 等常见填值。
 
@@ -225,15 +226,18 @@ PBL 与每个 App 的链接脚本**必须**同时满足：
 
 ### 4.3 初始化与修复逻辑
 
-- `boot_mgr_init()`：写入默认值（`upgrade_request = NONE`、`active_app_index = INVALID`、`attempt_count = 0`、清零 `reserved`），**最后**写入并发布 `struct_magic/struct_magic_inv`。只有结构魔数有效才认为整个结构已初始化，避免读到初始化一半的内容。
+- `boot_mgr_init()`：写入默认值（`upgrade_request = NONE`、`active_app_index = INVALID`、`attempt_count = 0`、`reset_response = NONE`、清零 `reserved`），**最后**写入并发布 `struct_magic/struct_magic_inv`。只有结构魔数有效才认为整个结构已初始化，避免读到初始化一半的内容。
 - `boot_mgr_init_if_needed()`：
   - 若 `boot_mgr_is_valid()` 为假（魔数对无效或原/反码不匹配），调用 `boot_mgr_init()` 全量重建。
   - 若结构有效，则逐字段修复：
     - 某字段原/反码不匹配 → 写回该字段安全默认值；
     - `upgrade_request` 为 `NONE`/`UPGRADE` 之外的未知值 → 重置为 `NONE`；
     - `active_app_index` 不是 `INVALID` 且 `>= ABOOT_APP_COUNT` → 重置为 `INVALID`；
-    - `attempt_count > ABOOT_BOOT_MAX_ATTEMPTS (3)` → 重置为 `0`。
+    - `attempt_count > ABOOT_BOOT_MAX_ATTEMPTS (3)` → 重置为 `0`；
+    - `reset_response` 不属于 `NONE/HARD/KEY_OFF_ON/SOFT`，或 `upgrade_request` 不是 `UPGRADE`（待发响应只对进入刷写模式有意义）→ 重置为 `NONE`。
   - 任何不满足约束的字段都不被信任，只做定点修复，不触碰其他有效字段。
+- `boot_mgr_clear_upgrade_request()` 同时清除 `reset_response`，避免残留的 `0x51` 在后续无关的刷写模式启动时被误发。
+- **`0x51 <sub>` 响应归属**：App 收到 `0x11 0x01`/`0x11 0x03` 后先复位；默认将子功能写入 `reset_response` 再置 `upgrade_request = UPGRADE`，PBL 进入刷写模式完成初始化后由 `uds_server_init()` 发送一次 `[0x51, sub]` 并清除字段。若 App 配置为自行发送正响应，则只置 `upgrade_request` 而不写 `reset_response`；`0x31 01 00 80` JumpToBoot 同样不产生待发 `0x51`。
 
 ### 4.4 单字段失败计数（C5）
 
@@ -378,7 +382,9 @@ boot_main_step()
   │     ├─ app_table_init() 失败 / 无候选 ─────────────► FLASH
   │     └─ 选中候选：attempt_count+1, active_app_index ─► boot_jump_to_app()（不返回）；失败 ─► FLASH
   └─ FLASH：首次进入调用 boot_flash_mode_init()（唯一外设初始化点）；
-            之后每 tick 调用 boot_flash_mode_step()（喂狗 + 协议轮询）
+            uds_server_init() 若发现 BootManager 有待发 reset_response，
+            发送一次 0x51 <sub> 并清除；之后每 tick 调用
+            boot_flash_mode_step()（喂狗 + 协议轮询）
 ```
 
 ### 6.2 正常路径允许的操作
@@ -572,6 +578,11 @@ UDS 服务端只在 PBL 中实现（C9）；SBL 不链接任何 UDS 代码。S32
 - **`0x36` 暂存与对齐**：协议层缓存 `TransferData` 数据，凑满 8 字节（S32K144 编程短语）即调用 SBL `program_phrase()` 写入一个完整短语；下载结束时若尾部不足 8 字节，以 `0xFF` 填充到 8 字节后写入，不越出目标区域（尾部仍在槽位/镜像长度范围内；SBL 镜像按长度校验，App 以实际下载长度计算 CRC/校验）。
 - **`0x37` 退出传输**：必须已接收的字节数等于 `0x34` 声明的长度，否则返回条件/长度类负响应；当 `ABOOT_REQUIRE_DOWNLOAD_CRC = 1` 时，请求尾部携带 4 字节大端 CRC32（IEEE 802.3），与接收期间计算的 CRC 不一致则拒绝并返回负响应。默认 `0` 以兼容简单上位机测试。
 - **延迟动作**：系统复位（`0x11` 正响应后）必须**先完整发送响应**再执行。执行延迟动作前可调用 `hal_wdog_feed()`；若启用持久化，复位前 PBL 请求 SBL `persist_save()`（SBL 未加载则跳过）。PBL 自身不写持久化扇区。
+- **App 侧 `0x11` 与 `0x51` 归属**：App 支持 `0x11 0x01`（硬复位）与 `0x11 0x03`（软复位），其他子功能返回 NRC `0x12`，支持抑制正响应位 `0x80`。App 收到请求后设置 BootManager `upgrade_request = UPGRADE` 并软复位，使下一次启动直接进入 PBL 刷写模式：
+  - 默认（`app/config/Uds_Cfg.h` 中 `UDS_RESET_RESPONSE_IN_BOOT = 1`，支持编译期覆盖）：App 不发送 `0x51`，而是把子功能写入 `reset_response`（`ABOOT_BOOT_RESET_RSP_HARD/SOFT`）。PBL 进入刷写模式完成 `hal_comm_init()`/`hal_time_init()` 后，在 `uds_server_init()` 中发送一次 `[0x51, sub]` 并清除字段。
+  - `UDS_RESET_RESPONSE_IN_BOOT = 0`：App 在复位前自行发送 `0x51 <sub>`，`reset_response` 保持 `NONE`，PBL 启动后不补发。
+  - 抑制正响应时两种配置都不发送 `0x51`，`reset_response = NONE`。
+  - App `0x31 01 00 80`（JumpToBoot）只设置 `upgrade_request` 并清除任何残留 `reset_response`，PBL 不会发送 `0x51`。
 
 ### 11.3 例程控制 `0x31`
 

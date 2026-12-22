@@ -9,13 +9,21 @@
 #include "aboot/compiler.h"
 #include "hal/hal_system.h"
 
-#define BOOT_MGR_RESERVED_WORDS  8U
+#define BOOT_MGR_RESERVED_WORDS  6U
 
 volatile BootManager_t g_boot_mgr ABOOT_SECTION(".boot_mgr") ABOOT_USED;
 
 static bool boot_mgr_field_valid(uint32_t value, uint32_t inverse)
 {
     return ((value ^ inverse) == 0xFFFFFFFFUL);
+}
+
+static bool boot_mgr_reset_response_valid(uint32_t response)
+{
+    return (response == ABOOT_BOOT_RESET_RSP_NONE) ||
+           (response == ABOOT_BOOT_RESET_RSP_HARD) ||
+           (response == ABOOT_BOOT_RESET_RSP_KEY_OFF_ON) ||
+           (response == ABOOT_BOOT_RESET_RSP_SOFT);
 }
 
 void boot_mgr_write_pair(volatile uint32_t *field,
@@ -76,6 +84,9 @@ void boot_mgr_init(void)
     boot_mgr_write_pair(&g_boot_mgr.attempt_count,
                         &g_boot_mgr.attempt_count_inv,
                         0U);
+    boot_mgr_write_pair(&g_boot_mgr.reset_response,
+                        &g_boot_mgr.reset_response_inv,
+                        ABOOT_BOOT_RESET_RSP_NONE);
 
     for (i = 0U; i < BOOT_MGR_RESERVED_WORDS; i++) {
         g_boot_mgr.reserved[i] = 0U;
@@ -90,6 +101,7 @@ void boot_mgr_init(void)
 void boot_mgr_init_if_needed(void)
 {
     uint32_t value = 0U;
+    bool upgrade_requested = false;
 
     if (!boot_mgr_is_valid()) {
         boot_mgr_init();
@@ -106,7 +118,7 @@ void boot_mgr_init_if_needed(void)
                                 &g_boot_mgr.upgrade_request_inv,
                                 ABOOT_BOOT_REQ_NONE);
         } else {
-            /* Value is acceptable. */
+            upgrade_requested = (value == ABOOT_BOOT_REQ_UPGRADE);
         }
 
         if (!boot_mgr_read_pair(&g_boot_mgr.active_app_index,
@@ -134,6 +146,21 @@ void boot_mgr_init_if_needed(void)
             boot_mgr_write_pair(&g_boot_mgr.attempt_count,
                                 &g_boot_mgr.attempt_count_inv,
                                 0U);
+        } else {
+            /* Value is acceptable. */
+        }
+
+        if (!boot_mgr_read_pair(&g_boot_mgr.reset_response,
+                                &g_boot_mgr.reset_response_inv,
+                                &value)) {
+            boot_mgr_write_pair(&g_boot_mgr.reset_response,
+                                &g_boot_mgr.reset_response_inv,
+                                ABOOT_BOOT_RESET_RSP_NONE);
+        } else if (!boot_mgr_reset_response_valid(value) ||
+                   !upgrade_requested) {
+            boot_mgr_write_pair(&g_boot_mgr.reset_response,
+                                &g_boot_mgr.reset_response_inv,
+                                ABOOT_BOOT_RESET_RSP_NONE);
         } else {
             /* Value is acceptable. */
         }
@@ -204,9 +231,36 @@ bool boot_mgr_set_attempt_count(uint32_t count)
     return ok;
 }
 
+bool boot_mgr_get_reset_response(uint32_t *response)
+{
+    return boot_mgr_read_pair(&g_boot_mgr.reset_response,
+                              &g_boot_mgr.reset_response_inv,
+                              response);
+}
+
+bool boot_mgr_set_reset_response(uint32_t response)
+{
+    bool ok = false;
+
+    if (boot_mgr_reset_response_valid(response)) {
+        boot_mgr_write_pair(&g_boot_mgr.reset_response,
+                            &g_boot_mgr.reset_response_inv,
+                            response);
+        ok = true;
+    }
+
+    return ok;
+}
+
 void boot_mgr_clear_upgrade_request(void)
 {
     (void)boot_mgr_set_upgrade_request(ABOOT_BOOT_REQ_NONE);
+    boot_mgr_clear_reset_response();
+}
+
+void boot_mgr_clear_reset_response(void)
+{
+    (void)boot_mgr_set_reset_response(ABOOT_BOOT_RESET_RSP_NONE);
 }
 
 void boot_mgr_reset_attempts(void)

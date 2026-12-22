@@ -12,6 +12,13 @@
 #define UDS_RX_CAN_ID_FUNC     (0x7DFu)   /* Functional request  */
 #define UDS_TX_CAN_ID          (0x7CFu)   /* Response (aboot default) */
 
+/* ECUReset (0x11) positive response location:
+ *   1 = defer 0x51 <sub> to the PBL after the reset into flash mode (default)
+ *   0 = App sends 0x51 <sub> itself before resetting */
+#ifndef UDS_RESET_RESPONSE_IN_BOOT
+#define UDS_RESET_RESPONSE_IN_BOOT (1u)
+#endif
+
 /* Timeouts (ms) — ISO 14229 defaults */
 #define UDS_P2_TIMEOUT_MS      (50u)      /* P2: server response time */
 #define UDS_P2STAR_TIMEOUT_MS  (5000u)    /* P2*: extended response  */

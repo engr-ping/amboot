@@ -20,6 +20,7 @@
 |---|---|---|
 | `ABOOT_BOOT_MGR_STRUCT_MAGIC` / `_INV` | `0xA5A55A5A` / 取反 | BootManager 结构魔法与反码 |
 | `ABOOT_BOOT_REQ_NONE` / `ABOOT_BOOT_REQ_UPGRADE` | `0x0` / `0x5A5AA5A5` | 升级请求值 |
+| `ABOOT_BOOT_RESET_RSP_NONE/HARD/KEY_OFF_ON/SOFT` | `0` / `1` / `2` / `3` | 待由 PBL 补发的 `0x11` 正响应子功能；值即 UDS reset 子功能字节 |
 | `ABOOT_BOOT_MAX_ATTEMPTS` | `3` | 连续失败上限 |
 | `ABOOT_BOOT_MGR_INVALID_APP` | `0xFFFFFFFF` | 无效 App 索引 |
 | `ABOOT_BOOT_MGR_SIZE` | `64` | BootManager 区域大小 |
@@ -117,7 +118,9 @@ typedef struct {
     uint32_t active_app_index_inv;
     uint32_t attempt_count;
     uint32_t attempt_count_inv;
-    uint32_t reserved[8];
+    uint32_t reset_response;
+    uint32_t reset_response_inv;
+    uint32_t reserved[6];
 } BootManager_t;
 
 extern volatile BootManager_t g_boot_mgr;
@@ -133,7 +136,9 @@ extern volatile BootManager_t g_boot_mgr;
 | `bool boot_mgr_get_upgrade_request(uint32_t *request)` / `bool boot_mgr_set_upgrade_request(uint32_t request)` | 读取/设置升级请求（仅 `NONE`/`UPGRADE` 合法） |
 | `bool boot_mgr_get_active_app(uint32_t *index)` / `bool boot_mgr_set_active_app(uint32_t index)` | 读取/设置当前尝试 App 索引（`INVALID` 或 `< ABOOT_APP_COUNT`） |
 | `bool boot_mgr_get_attempt_count(uint32_t *count)` / `bool boot_mgr_set_attempt_count(uint32_t count)` | 读取/设置失败计数（`0..ABOOT_BOOT_MAX_ATTEMPTS`） |
-| `void boot_mgr_clear_upgrade_request(void)` | 置升级请求为 `NONE` |
+| `bool boot_mgr_get_reset_response(uint32_t *response)` / `bool boot_mgr_set_reset_response(uint32_t response)` | 读取/设置待发 `0x51` 子功能（仅 `NONE`/`HARD`/`KEY_OFF_ON`/`SOFT` 合法） |
+| `void boot_mgr_clear_upgrade_request(void)` | 置升级请求为 `NONE` 并清除 `reset_response` |
+| `void boot_mgr_clear_reset_response(void)` | 置 `reset_response` 为 `NONE` |
 | `void boot_mgr_reset_attempts(void)` | 清零 `attempt_count` |
 
 ### 2.4 PBL App 描述符表：`aboot/app_table.h`
@@ -282,7 +287,8 @@ IEEE 802.3 反射多项式 `0xEDB88320`，初值/终值异或 `0xFFFFFFFF`，与
 ```c
 /* aboot/aboot_app.h */
 void aboot_app_boot_confirm(void);     /* 启动稳定运行 1s 后调用一次，清零 attempt_count */
-void aboot_app_request_upgrade(void);   /* 置 upgrade_request = UPGRADE，随后由 App 软复位 */
+void aboot_app_request_upgrade(void);   /* 置 upgrade_request = UPGRADE 并清除待发 0x51，随后由 App 软复位 */
+void aboot_app_request_reset_to_boot(uint32_t reset_type); /* 置 upgrade_request = UPGRADE 并登记待发 0x51 <sub>，由 PBL 复位后发送 */
 
 /* aboot/boot_protocol.h */
 void boot_protocol_init(void);
@@ -531,7 +537,7 @@ void uds_server_poll(void);
 | SID | 服务 | 会话/安全要求 | 说明 |
 |---|---|---|---|
 | `0x10` | DiagnosticSessionControl | 所有会话，无安全 | 支持默认 `0x01`、编程 `0x02`、扩展 `0x03`；支持抑制正响应位 `0x80` |
-| `0x11` | ECUReset | 编程会话 + 安全等级 1 | 支持 `0x01/0x02/0x03`；正响应后延迟复位（SBL 若启用持久化先保存） |
+| `0x11` | ECUReset | 编程会话 + 安全等级 1 | 支持 `0x01/0x02/0x03`；正响应后延迟复位（SBL 若启用持久化先保存）；PBL 启动时若 BootManager `reset_response` 非 `NONE`，在 `uds_server_init()` 发送一次 `0x51 <sub>` 并清除（App 延迟响应） |
 | `0x22` | ReadDataByIdentifier | 所有会话，无安全 | DID：`F180`/`F186`/`F189`/`F190`/`F195` |
 | `0x27` | SecurityAccess | 仅编程会话 | 占位算法：seed=`0x12345678`，key=`seed ^ 0xA5A55A5A`；生产必须替换 |
 | `0x31` | RoutineControl | 编程会话 + 安全等级 1 | `0xFF00` 擦除（可选段索引/全部）、`0xFF01` Finalize/CRC、`0xFF02` 擦除 App 段；正响应 `[0x71, sub, ridHi, ridLo, 0x00]` |
@@ -580,6 +586,20 @@ void app_request_firmware_upgrade(void)
      * - 或 NVIC_SystemReset();
      */
 }
+
+/* 3) 收到 UDS 0x11 ECUReset 时调用：跳入刷写模式，默认由 PBL 在复位后
+ *    发送一次 0x51 <sub>（reset_type 取 ABOOT_BOOT_RESET_RSP_*）。 */
+void app_handle_ecu_reset(uint32_t reset_type)
+{
+    aboot_app_request_reset_to_boot(reset_type);
+    /* 调用平台软复位 */
+}
 ```
 
-App 参考实现见仓库根目录 `amboot/app`：`App_Main.c` 调用 `aboot_app_boot_confirm()`，`uds/Uds.c` 调用 `aboot_app_request_upgrade()`。
+**App 侧 `0x11` 正响应位置配置**：`app/config/Uds_Cfg.h` 中的 `UDS_RESET_RESPONSE_IN_BOOT` 默认 `1`，可通过编译命令 `-DUDS_RESET_RESPONSE_IN_BOOT=0` 覆盖。
+
+- 默认 `1`：App 收到 `0x11 0x01`/`0x11 0x03` 后调用 `aboot_app_request_reset_to_boot(sub)`，不发送 `0x51`；PBL 进入刷写模式并完成通信/时间初始化后，在 `uds_server_init()` 中发送一次 `[0x51, sub]` 并清除 BootManager `reset_response`。
+- 设为 `0`：App 调用 `aboot_app_request_upgrade()` 并在复位前自行发送 `0x51 <sub>`；`reset_response` 保持 `NONE`，PBL 不补发。正响应被抑制（`0x80`）时两种配置均不发送 `0x51`。
+- `0x31 01 00 80`（JumpToBoot）调用 `aboot_app_request_upgrade()`，会清除残留 `reset_response`，PBL 不发送 `0x51`。
+
+App 参考实现见仓库根目录 `amboot/app`：`App_Main.c` 调用 `aboot_app_boot_confirm()`；`uds/Uds_Reset.c` 根据 `UDS_RESET_RESPONSE_IN_BOOT`（默认 `1`）调用 `aboot_app_request_reset_to_boot()` 或 `aboot_app_request_upgrade()`。

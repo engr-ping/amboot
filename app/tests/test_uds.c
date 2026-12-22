@@ -4,23 +4,37 @@
  *  Direct Uds_RxIndication() calls, bypassing VHAL/CanIf routing.
  *  Tests individual UDS service handlers and state transitions.
  *
- *  Compile:
- *    gcc -Wall -Wextra -Wpedantic -std=c11 \
- *        -I. -Iplatform -Iconfig -Iosal -Ivhal -Icanif -Icom -Iuds -Iapp \
- *        -c test/test_uds.c -o /dev/null
+ *  Compile (host simulation, from app/): link all app UDS/CAN/VHAL/OSAL
+ *  sources plus aboot boot_manager.c, aboot_app.c and the sim HAL, with
+ *  -DABOOT_PLATFORM_SIM and -I../boot/include -I../boot; append -lpthread.
  ******************************************************************************/
 
 #include <stdio.h>
 #include <string.h>
+#include <setjmp.h>
 #include "Platform.h"
 #include "CanIf.h"
 #include "Uds.h"
+#include "aboot/aboot_config.h"
+#include "aboot/boot_manager.h"
+#include "hal/pal/sim/sim_board.h"
 
 /*============================================================
  *  Test statistics
  *============================================================*/
 static int tests_run    = 0;
 static int tests_passed = 0;
+
+static jmp_buf s_jmp;
+static bool s_reset_hit;
+static bool s_returned_without_reset;
+
+static void control_hook(uint32_t pc, bool reset)
+{
+    (void)pc;
+    s_reset_hit = reset;
+    (void)longjmp(s_jmp, 1);
+}
 
 #define TEST_ASSERT(cond, msg) do { \
     tests_run++; \
@@ -54,6 +68,9 @@ int main(void)
 
     printf("=== UDS Unit Tests ===\n\n");
 
+    sim_reset_all();
+    boot_mgr_init();
+    sim_set_control_hook(control_hook);
     Uds_Init();
 
     /*------------------------------------------------------
@@ -176,10 +193,127 @@ int main(void)
     printf("Test 10: ECU Hard Reset (0x11 0x01)\n");
     {
         uint8_t req[] = { 0x11, 0x01 };
+        uint32_t value = 0U;
+
+        Uds_Init();
+        boot_mgr_init();
         MakeCanFrame(&msg, req, sizeof(req));
         Uds_RxIndication(&msg);
+
         TEST_ASSERT(Uds_ResetRequested == TRUE,
                     "Hard reset sets Uds_ResetRequested = TRUE");
+        TEST_ASSERT(boot_mgr_get_upgrade_request(&value) &&
+                    value == ABOOT_BOOT_REQ_UPGRADE,
+                    "Hard reset sets BootManager upgrade request");
+
+        s_reset_hit = false;
+        s_returned_without_reset = false;
+        if (setjmp(s_jmp) == 0) {
+            Uds_MainFunction();
+            s_returned_without_reset = true;
+        }
+
+#if UDS_RESET_RESPONSE_IN_BOOT
+        TEST_ASSERT(boot_mgr_get_reset_response(&value) &&
+                    value == ABOOT_BOOT_RESET_RSP_HARD,
+                    "Hard reset defers 0x51 0x01 to boot");
+        TEST_ASSERT(s_reset_hit && !s_returned_without_reset,
+                    "Deferred reset performed in boot-response mode");
+        TEST_ASSERT(Uds_ResetRequested == FALSE,
+                    "Reset-request flag cleared after reset");
+#else
+        TEST_ASSERT(boot_mgr_get_reset_response(&value) &&
+                    value == ABOOT_BOOT_RESET_RSP_NONE,
+                    "App-owned response stores no pending boot response");
+        TEST_ASSERT(!s_reset_hit && s_returned_without_reset,
+                    "App response stays pending without transport");
+        TEST_ASSERT(Uds_ResetRequested == TRUE,
+                    "Reset deferred until App response is sent");
+#endif
+    }
+    printf("\n");
+
+    /*------------------------------------------------------
+     *  Test 10b: ECU Soft Reset
+     *------------------------------------------------------*/
+    printf("Test 10b: ECU Soft Reset (0x11 0x03)\n");
+    {
+        uint8_t req[] = { 0x11, 0x03 };
+        uint32_t value = 0U;
+
+        Uds_Init();
+        boot_mgr_init();
+        MakeCanFrame(&msg, req, sizeof(req));
+        Uds_RxIndication(&msg);
+
+        TEST_ASSERT(Uds_ResetRequested == TRUE,
+                    "Soft reset sets Uds_ResetRequested = TRUE");
+        TEST_ASSERT(boot_mgr_get_upgrade_request(&value) &&
+                    value == ABOOT_BOOT_REQ_UPGRADE,
+                    "Soft reset sets BootManager upgrade request");
+        TEST_ASSERT(boot_mgr_get_reset_response(&value),
+                    "Soft reset response field readable");
+#if UDS_RESET_RESPONSE_IN_BOOT
+        TEST_ASSERT(value == ABOOT_BOOT_RESET_RSP_SOFT,
+                    "Soft reset defers 0x51 0x03 to boot");
+#else
+        TEST_ASSERT(value == ABOOT_BOOT_RESET_RSP_NONE,
+                    "App-owned soft reset stores no pending boot response");
+#endif
+    }
+    printf("\n");
+
+    /*------------------------------------------------------
+     *  Test 10c: Unsupported reset sub-function 0x02 -> NRC 0x12
+     *------------------------------------------------------*/
+    printf("Test 10c: Unsupported reset sub-function (0x11 0x02)\n");
+    {
+        uint8_t req[] = { 0x11, 0x02 };
+        uint32_t value = 0U;
+
+        Uds_Init();
+        boot_mgr_init();
+        MakeCanFrame(&msg, req, sizeof(req));
+        Uds_RxIndication(&msg);
+
+        TEST_ASSERT(Uds_ResetRequested == FALSE,
+                    "Unsupported reset does not request reset");
+        TEST_ASSERT(boot_mgr_get_upgrade_request(&value) &&
+                    value == ABOOT_BOOT_REQ_NONE,
+                    "Unsupported reset leaves boot request untouched");
+    }
+    printf("\n");
+
+    /*------------------------------------------------------
+     *  Test 10d: ECU Reset suppress positive response
+     *------------------------------------------------------*/
+    printf("Test 10d: ECU Reset suppressPosRsp (0x11 0x81)\n");
+    {
+        uint8_t req[] = { 0x11, 0x81 };
+        uint32_t value = 0U;
+
+        Uds_Init();
+        boot_mgr_init();
+        MakeCanFrame(&msg, req, sizeof(req));
+        Uds_RxIndication(&msg);
+
+        TEST_ASSERT(Uds_ResetRequested == TRUE,
+                    "Suppressed reset still requests reset");
+        TEST_ASSERT(boot_mgr_get_upgrade_request(&value) &&
+                    value == ABOOT_BOOT_REQ_UPGRADE,
+                    "Suppressed reset sets BootManager upgrade request");
+        TEST_ASSERT(boot_mgr_get_reset_response(&value) &&
+                    value == ABOOT_BOOT_RESET_RSP_NONE,
+                    "Suppressed reset stores no pending boot response");
+
+        s_reset_hit = false;
+        s_returned_without_reset = false;
+        if (setjmp(s_jmp) == 0) {
+            Uds_MainFunction();
+            s_returned_without_reset = true;
+        }
+        TEST_ASSERT(s_reset_hit && !s_returned_without_reset,
+                    "Suppressed reset resets immediately");
     }
     printf("\n");
 
