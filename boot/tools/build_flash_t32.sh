@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# aboot - 编译 PBL（可选 SBL）并启动 TRACE32 刷写/校验/调试
+# amboot (auto mcu bootloader) - 编译 PBL（可选 SBL）并启动 TRACE32 刷写/校验/调试
 #
 # 用法（Git Bash）:
 #   boot/tools/build_flash_t32.sh build   # 仅编译
@@ -12,7 +12,7 @@
 #   NINJA        ninja（使用 Ninja 生成器；HighTec make 会把 D:/... 路径切坏）
 #   T32_EXE      TRACE32 ARM 可执行文件 t32marm.exe
 #   T32_CONFIG   TRACE32 配置文件 config.t32（需含 ID）
-#   BUILD_DIR    CMake 构建目录（默认 boot/build；cmm 默认读取 boot/build/arm/aboot-pbl.elf）
+#   BUILD_DIR    CMake 构建目录（默认 boot/build；cmm 默认读取 boot/build/arm/amboot-pbl.elf）
 
 set -euo pipefail
 
@@ -30,8 +30,8 @@ HOST_GCC="${HOST_GCC:-C:/Applications/App107-mingw64/mingw64/bin/gcc.exe}"
 NINJA="${NINJA:-C:/Applications/App107-mingw64/mingw64/bin/ninja.exe}"
 T32_EXE="${T32_EXE:-C:/T32/bin/windows64/t32marm.exe}"
 T32_CONFIG="${T32_CONFIG:-C:/T32/config.t32}"
-CMM="$SCRIPT_DIR/aboot_s32k144_flash_debug.cmm"
-PBL_ELF="$BUILD_DIR/arm/aboot-pbl.elf"
+CMM="$SCRIPT_DIR/amboot_s32k144_flash_debug.cmm"
+PBL_ELF="$BUILD_DIR/arm/amboot-pbl.elf"
 
 export PATH="$(dirname "$NINJA"):$(dirname "$HOST_GCC"):$ARM_GCC_DIR:$PATH"
 
@@ -40,8 +40,8 @@ echo "[1/2] CMake 配置: $BUILD_DIR"
 cmake -S "$BOOT_DIR" -B "$BUILD_DIR" -G Ninja \
     -DCMAKE_MAKE_PROGRAM="$NINJA" \
     -DCMAKE_C_COMPILER="$HOST_GCC" \
-    -DABOOT_ARM_GCC="$ARM_GCC_DIR/arm-none-eabi-gcc.exe" \
-    -DABOOT_ARM_OBJCOPY="$ARM_GCC_DIR/arm-none-eabi-objcopy.exe"
+    -DAMBOOT_ARM_GCC="$ARM_GCC_DIR/arm-none-eabi-gcc.exe" \
+    -DAMBOOT_ARM_OBJCOPY="$ARM_GCC_DIR/arm-none-eabi-objcopy.exe"
 
 echo "[1/2] 编译 arm-pbl"
 cmake --build "$BUILD_DIR" --target arm-pbl

@@ -1,5 +1,5 @@
 /*
- * aboot - S32K144 pin mux via RTD Port_Ci_Port_Ip (flash mode only).
+ * amboot (auto mcu bootloader) - S32K144 pin mux via RTD Port_Ci_Port_Ip (flash mode only).
  *
  * Pin settings: the board table board/Port_Ci_Port_Ip_Cfg.c (BOARD_InitPins,
  * CAN0 RX/TX on PTE4/PTE5 ALT5).  It is the only pin-setting source.

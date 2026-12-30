@@ -1,5 +1,5 @@
 /*
- * aboot - simulated core control.
+ * amboot (auto mcu bootloader) - simulated core control.
  */
 #include "hal/hal_system.h"
 #include "sim_board.h"

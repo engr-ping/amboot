@@ -1,8 +1,8 @@
 /*
  * uds27_security - UDS 0x27 SecurityAccess helper DLL for the upper computer.
  *
- * The seed/key algorithm mirrors the bootloader implementation in
- * boot/protocol/uds_server.c and boot/include/aboot/aboot_config.h:
+ * GenerateKeyEx/Opt support the PBL 27 07/08 profile (16 bytes).
+ * The original four-byte frame helpers retain their legacy protocol:
  *   seed response : 67 01 <4-byte seed, big-endian>
  *   key algorithm : key = seed ^ 0xA5A55A5A
  *   key request   : 27 02 <4-byte key, big-endian>
@@ -64,8 +64,8 @@ extern "C" {
 #define UDS27_KEY_REQUEST_HEX_SIZE      18u
 #define UDS27_KEY_RESPONSE_HEX_SIZE     6u
 
-/* Placeholder constants from boot/include/aboot/aboot_config.h.
- * Keep these in sync with ABOOT_SECURITY_SEED / ABOOT_SECURITY_KEY_MASK. */
+/* Placeholder constants from boot/include/amboot/ambootcfg.h.
+ * Keep these in sync with AMBOOT_SECURITY_SEED / AMBOOT_SECURITY_KEY_MASK. */
 #define UDS27_DEFAULT_SEED              0x12345678u
 #define UDS27_KEY_MASK                  0xA5A55A5Au
 
@@ -243,8 +243,7 @@ UDS27_API int32_t UDS27_CALL uds27_parse_key_response_hex_for_level(
     const char *response_hex);
 
 /* ---- Standard Vector Seed & Key DLL exports ---- */
-/* GenerateKeyEx: computes the key from the raw 4-byte seed returned by the
- * ECU (big-endian in the UDS message) into iopKeyArray (4 bytes). */
+/* GenerateKeyEx: the raw seed and resulting key are both 4 or both 16 bytes. */
 #ifdef __cplusplus
 UDS27_API VKeyGenResultEx UDS27_CALL GenerateKeyEx(
     const unsigned char *ipSeedArray,

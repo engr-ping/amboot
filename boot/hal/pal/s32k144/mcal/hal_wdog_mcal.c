@@ -1,5 +1,5 @@
 /*
- * aboot - S32K144 watchdog (flash mode only).
+ * amboot (auto mcu bootloader) - S32K144 watchdog (flash mode only).
  *
  * Register sequence follows the S32K144 reference manual.  Access is through
  * the device header WDOG_Type
@@ -8,7 +8,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "hal/hal_wdog.h"
-#include "aboot/aboot_config.h"
+#include "amboot/ambootcfg.h"
 #include "S32K144_WDOG.h"
 
 #define HAL_WDOG_WAIT_LOOPS          100000UL
@@ -74,7 +74,7 @@ void hal_wdog_init(void)
         return;
     }
 
-#if ABOOT_WDOG_ENABLE
+#if AMBOOT_WDOG_ENABLE
     {
         uint32_t cs = WDOG_CS_CMD32EN_MASK |
                       WDOG_CS_CLK(1U) |

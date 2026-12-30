@@ -78,8 +78,8 @@ extern "C"{
 
 
 /* Upper-layer callbacks, defined in hal/pal/s32k144/mcal/hal_comm_mcal.c. */
-extern void aboot_canif_rx_indication(PduIdType RxPduId, const PduInfoType *PduInfoPtr);
-extern void aboot_canif_tx_confirmation(PduIdType TxPduId, Std_ReturnType result);
+extern void amboot_canif_rx_indication(PduIdType RxPduId, const PduInfoType *PduInfoPtr);
+extern void amboot_canif_tx_confirmation(PduIdType TxPduId, Std_ReturnType result);
 
 /* RX PDU 0: request frame 0x682, received through HOH 0 (exact hardware filter). */
 static const CanIf_RxPduType CanIf_aRxPdu[1U] =
@@ -89,7 +89,7 @@ static const CanIf_RxPduType CanIf_aRxPdu[1U] =
         /* .PduLengthCheck */   (boolean)TRUE,
         /* .PduLength */        (uint16)8U,
         /* .CanIfCtrlId */      (uint8)0U,
-        /* .UserRxIndication */ aboot_canif_rx_indication
+        /* .UserRxIndication */ amboot_canif_rx_indication
     }
 };
 
@@ -102,7 +102,7 @@ static const CanIf_TxPduType CanIf_aTxPdu[1U] =
         /* .CanFrameType */         CANIF_STANDARD_CAN,
         /* .CanHth */               (Can_HwHandleType)1U,
         /* .CanIfCtrlId */          (uint8)0U,
-        /* .UserTxConfirmation */   aboot_canif_tx_confirmation
+        /* .UserTxConfirmation */   amboot_canif_tx_confirmation
     }
 };
 

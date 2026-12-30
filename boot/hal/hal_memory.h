@@ -1,5 +1,5 @@
 /*
- * aboot HAL - RAM access used by the SBL loader and vector validation.
+ * amboot (auto mcu bootloader) HAL - RAM access used by the SBL loader and vector validation.
  */
 #ifndef HAL_MEMORY_H
 #define HAL_MEMORY_H

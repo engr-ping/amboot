@@ -1,12 +1,12 @@
 /*
- * aboot - simulated RAM window.
+ * amboot (auto mcu bootloader) - simulated RAM window.
  */
 #include "hal/hal_memory.h"
-#include "aboot/aboot_config.h"
+#include "amboot/ambootcfg.h"
 #include "sim_board.h"
 
-#define SIM_RAM_BASE  ABOOT_RAM_L_BASE
-#define SIM_RAM_SIZE  (ABOOT_RAM_L_SIZE + ABOOT_RAM_U_SIZE)
+#define SIM_RAM_BASE  AMBOOT_RAM_L_BASE
+#define SIM_RAM_SIZE  (AMBOOT_RAM_L_SIZE + AMBOOT_RAM_U_SIZE)
 
 static uint8_t g_ram[SIM_RAM_SIZE];
 
@@ -15,13 +15,13 @@ static bool sim_ram_range_check(uint32_t addr, uint32_t len)
     bool ok = false;
 
     if (len > 0U) {
-        if ((addr >= ABOOT_RAM_L_BASE) &&
-            (addr < (ABOOT_RAM_L_BASE + ABOOT_RAM_L_SIZE)) &&
-            (len <= ((ABOOT_RAM_L_BASE + ABOOT_RAM_L_SIZE) - addr))) {
+        if ((addr >= AMBOOT_RAM_L_BASE) &&
+            (addr < (AMBOOT_RAM_L_BASE + AMBOOT_RAM_L_SIZE)) &&
+            (len <= ((AMBOOT_RAM_L_BASE + AMBOOT_RAM_L_SIZE) - addr))) {
             ok = true;
-        } else if ((addr >= ABOOT_RAM_U_BASE) &&
-                   (addr < (ABOOT_RAM_U_BASE + ABOOT_RAM_U_SIZE)) &&
-                   (len <= ((ABOOT_RAM_U_BASE + ABOOT_RAM_U_SIZE) - addr))) {
+        } else if ((addr >= AMBOOT_RAM_U_BASE) &&
+                   (addr < (AMBOOT_RAM_U_BASE + AMBOOT_RAM_U_SIZE)) &&
+                   (len <= ((AMBOOT_RAM_U_BASE + AMBOOT_RAM_U_SIZE) - addr))) {
             ok = true;
         } else {
             /* Range outside RAM or crossing the SRAM_L/SRAM_U boundary. */

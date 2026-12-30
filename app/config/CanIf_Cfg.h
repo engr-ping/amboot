@@ -2,6 +2,7 @@
 #define CANIF_CFG_H
 
 #include "Platform.h"
+#include "Uds_Cfg.h"
 
 /*============================================================
  *  CANIF configuration
@@ -10,8 +11,8 @@
  *============================================================*/
 
 /* UDS CAN IDs */
-#define CANIF_RX_ID_UDS_PHYS  (0x732u)
-#define CANIF_RX_ID_UDS_FUNC  (0x7DFu)
+#define CANIF_RX_ID_UDS_PHYS  UDS_RX_CAN_ID_PHYS
+#define CANIF_RX_ID_UDS_FUNC  UDS_RX_CAN_ID_FUNC
 
 /* COM application message CAN IDs */
 #define CANIF_RX_ID_TEMP      (0x100u)

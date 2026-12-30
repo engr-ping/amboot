@@ -1,5 +1,5 @@
 /*
- * aboot - S32K144 PBL (Primary Boot Loader) linker script.
+ * amboot (auto mcu bootloader) - S32K144 PBL (Primary Boot Loader) linker script.
  *
  * Memory layout:
  *   FLASH    0x00000000 .. 0x0000BFFF  (48 KB PBL, first 4 KB sector untouched)

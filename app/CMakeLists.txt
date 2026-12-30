@@ -19,14 +19,33 @@ endif()
 # ---- FreeRTOS path (inside project) ----
 set(FREERTOS_DIR "${CMAKE_SOURCE_DIR}/freertos")
 
-# ---- aboot integration path ----
-set(ABOOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../aboot")
-if(NOT EXISTS "${ABOOT_DIR}/core/boot_manager.c")
+# ---- amboot (auto mcu bootloader) integration path ----
+set(AMBOOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../boot")
+set(AMBOOT_COMMON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../common")
+if(NOT EXISTS "${AMBOOT_COMMON_DIR}/core/boot_manager.c")
     message(FATAL_ERROR
-        "aboot sources not found at ${ABOOT_DIR}. "
-        "Keep app/ and aboot/ as sibling directories in the repository."
+        "amboot sources not found at ${AMBOOT_DIR}. "
+        "Keep app/, boot/ and common/ as sibling directories in the repository."
     )
 endif()
+
+# Build the PBL with its own flags/linker script, not the APP's hard-float ABI.
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(AMBOOT_BUILD_TESTS OFF)
+set(AMBOOT_BUILD_ARM ON)
+set(AMBOOT_PBL_ONLY ON)
+set(AMBOOT_ARM_GCC "${CMAKE_C_COMPILER}")
+set(AMBOOT_ARM_OBJCOPY "${CMAKE_OBJCOPY}")
+add_subdirectory("${AMBOOT_DIR}" boot EXCLUDE_FROM_ALL)
+set(PBL_BIN "${CMAKE_CURRENT_BINARY_DIR}/boot/arm/amboot-pbl.bin")
+set(PBL_ARRAY "${CMAKE_CURRENT_BINARY_DIR}/generated/pbl_image")
+add_custom_command(
+    OUTPUT "${PBL_ARRAY}.c" "${PBL_ARRAY}.h"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"
+    COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/scripts/bin2c.py"
+            "${PBL_BIN}" "${PBL_ARRAY}.c" "${PBL_ARRAY}.h" pbl_image
+    DEPENDS arm-pbl "${PBL_BIN}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/bin2c.py"
+    VERBATIM)
 
 # ---- Compiler flags ----
 set(CPU_FLAGS "-mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16")
@@ -36,11 +55,31 @@ set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wshadow -Wconversion -Wsign-conversion")
 
 set(CMAKE_EXE_LINKER_FLAGS "${CPU_FLAGS} -Wl,--gc-sections -Wl,-Map=output.map -T${CMAKE_SOURCE_DIR}/platform/S32K144_App.ld")
 
+# ---- S32K144 RTD driver library (synced from boot/hal/s32ds/Can_S32K144) ----
+# Must be added BEFORE add_definitions()/include_directories() below so the
+# library keeps its own include scope (see drivers/s32ds/Can_S32K144/CMakeLists.txt).
+set(AMBOOT_SDK_MCAL_DIR "${AMBOOT_DIR}/hal/mcal")
+add_subdirectory(drivers/s32ds/Can_S32K144)
+set(AMBOOT_MCAL "${AMBOOT_DIR}/hal/pal/s32k144/mcal")
+target_sources(s32ds_can PRIVATE
+    ${AMBOOT_SDK_MCAL_DIR}/CanIf_TS_T40D2M30I0R0/src/CanIf.c
+    ${AMBOOT_SDK_MCAL_DIR}/Platform_TS_T40D2M30I0R0/startup/src/system.c
+    ${AMBOOT_SDK_MCAL_DIR}/Port_TS_T40D2M30I0R0/src/Port_Ci_Port_Ip.c
+    ${AMBOOT_SDK_MCAL_DIR}/Rte_TS_T40D2M30I0R0/src/SchM_Port.c
+    ${AMBOOT_MCAL}/hal_clock_mcal.c
+    ${AMBOOT_MCAL}/hal_pinmux_mcal.c
+    ${AMBOOT_MCAL}/hal_comm_mcal.c
+    ${AMBOOT_MCAL}/hal_wdog_mcal.c)
+target_include_directories(s32ds_can PRIVATE ${AMBOOT_DIR} ${AMBOOT_DIR}/common/include)
+target_compile_definitions(s32ds_can PRIVATE AMBOOT_PLATFORM_S32K144 AMBOOT_CLOCK_MCAL_PLL48)
+
 # ---- Preprocessor definitions ----
 add_definitions(
     -DUSE_FREERTOS
     -DAPP_START_ADDR=0x0000C000
-    -DABOOT_PLATFORM_S32K144
+    -DAMBOOT_PLATFORM_S32K144
+    -DAMBOOT_CLOCK_MCAL_PLL48
+    -DAMBOOT_APP_POLLING
 )
 
 # ---- Include directories ----
@@ -55,8 +94,9 @@ include_directories(
     uds
     vhal
     drivers/cmsis
-    ${ABOOT_DIR}/include
-    ${ABOOT_DIR}
+    ${AMBOOT_COMMON_DIR}/include
+    ${AMBOOT_DIR}/common/include
+    ${AMBOOT_DIR}
     ${FREERTOS_DIR}/include
     ${FREERTOS_DIR}/portable/GCC/ARM_CM4F
 )
@@ -77,17 +117,9 @@ set(FREERTOS_SOURCES
 set(PROJECT_SOURCES
     # Application
     app/App_Main.c
-    app/App_Diag.c
 
-    # CAN Interface
-    canif/CanIf.c
-
-    # COM
-    com/Com.c
-
-    # Platform (includes startup assembly + FlexCAN driver)
+    # The polling image uses RTD CanIf/FlexCAN, not the PC simulation stack.
     platform/Platform.c
-    platform/S32K144_CanDrv.c
     platform/startup_S32K144.s
 
     # UDS
@@ -98,27 +130,37 @@ set(PROJECT_SOURCES
     uds/Uds_Routine.c
     uds/Uds_TesterPresent.c
 
-    # VHAL — S32K144_CanDrv.c provides the hardware implementation
-    # (replaces the software-only Vhal_Can.c for cross-compilation)
-
     # OSAL — FreeRTOS adaptation layer
     osal/Osal_FreeRTOS.c
 
-    # aboot shared BootManager/App integration (from sibling aboot/)
-    ${ABOOT_DIR}/core/boot_manager.c
-    ${ABOOT_DIR}/core/aboot_app.c
-    ${ABOOT_DIR}/pal/s32k144/hal_system_s32k144.c
+    # amboot (auto mcu bootloader) shared BootManager/App integration (from sibling common/)
+    ${AMBOOT_COMMON_DIR}/core/boot_manager.c
+    ${AMBOOT_COMMON_DIR}/core/amboot_app.c
+    ${AMBOOT_DIR}/hal/pal/s32k144/mcal/hal_system_mcal.c
 )
 
 # ---- Executable ----
-add_executable(output.elf ${PROJECT_SOURCES} ${FREERTOS_SOURCES})
+set_source_files_properties(app/App_Main.c ${AMBOOT_DIR}/hal/pal/s32k144/mcal/hal_system_mcal.c PROPERTIES
+    INCLUDE_DIRECTORIES "${AMBOOT_SDK_MCAL_DIR}/BaseNXP_TS_T40D2M30I0R0/header")
+add_executable(output.elf ${PROJECT_SOURCES} ${FREERTOS_SOURCES} "${PBL_ARRAY}.c")
+target_link_libraries(output.elf PRIVATE s32ds_can)
+set_property(TARGET output.elf APPEND PROPERTY LINK_DEPENDS "${CMAKE_SOURCE_DIR}/platform/S32K144_App.ld")
 
-# Ensure output is named output.elf (no suffix addition)
-
-# ---- Post-build: generate hex + bin + size report ----
-add_custom_command(TARGET output.elf POST_BUILD
-    COMMAND ${CMAKE_OBJCOPY} -O ihex   output.elf output.hex
-    COMMAND ${CMAKE_OBJCOPY} -O binary --gap-fill 0xFF output.elf output.bin
-    COMMAND ${CMAKE_SIZE} output.elf
-    COMMENT "Generating HEX and BIN files"
-)
+# Only the debugger image may preinstall the APP0 validity phrase.
+set(JTAG_IMAGE "JTAG/PBL_APP")
+set(APP_IMAGE "PBL/APP")
+set(APP_ONLY --remove-section=.bootloader --remove-section=.app_validity)
+set(FLASH_FILES "${JTAG_IMAGE}.hex" "${JTAG_IMAGE}.bin" "${APP_IMAGE}.bin" "${APP_IMAGE}.s19")
+add_custom_command(
+    OUTPUT ${FLASH_FILES}
+    COMMAND ${CMAKE_COMMAND} -E make_directory JTAG PBL
+    # Omit the ELF's APP debug entry point; hardware reset uses the PBL vectors.
+    COMMAND ${CMAKE_OBJCOPY} -O ihex --set-start=0 $<TARGET_FILE:output.elf> "${JTAG_IMAGE}.hex"
+    COMMAND ${CMAKE_OBJCOPY} -O binary --gap-fill 0xFF $<TARGET_FILE:output.elf> "${JTAG_IMAGE}.bin"
+    COMMAND ${CMAKE_OBJCOPY} ${APP_ONLY} -O binary --gap-fill 0xFF $<TARGET_FILE:output.elf> "${APP_IMAGE}.bin"
+    COMMAND ${CMAKE_OBJCOPY} ${APP_ONLY} -O srec --srec-forceS3 $<TARGET_FILE:output.elf> "${APP_IMAGE}.s19"
+    COMMAND ${CMAKE_SIZE} $<TARGET_FILE:output.elf>
+    DEPENDS output.elf
+    COMMENT "Generating JTAG (PBL + APP0) and PBL (APP0 only) images"
+    VERBATIM)
+add_custom_target(flash-images ALL DEPENDS ${FLASH_FILES})

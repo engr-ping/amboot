@@ -153,6 +153,13 @@ static void test_standard_interface(void)
     CHECK(GenerateKeyEx(seed, 4U, 9U, NULL, key, 4U, &key_len) == KGRE_SecurityLevelInvalid);
     CHECK(GenerateKeyEx(seed, 4U, 1U, NULL, key, 3U, &key_len) == KGRE_BufferToSmall);
     CHECK(GenerateKeyEx(seed, 3U, 1U, NULL, key, 4U, &key_len) == KGRE_UnspecifiedError);
+    {
+        unsigned char seed16[16] = { 0x12U, 0x34U, 0x56U, 0x78U };
+        unsigned char key16[16];
+        CHECK(GenerateKeyEx(seed16, 16U, 7U, NULL, key16, 15U, &key_len) == KGRE_BufferToSmall);
+        CHECK(GenerateKeyEx(seed16, 16U, 7U, NULL, key16, 16U, &key_len) == KGRE_Ok);
+        CHECK(key_len == 16U && key16[0] == 0xB7U && key16[3] == 0x22U && key16[15] == 0x5AU);
+    }
     CHECK(GenerateKeyEx(NULL, 4U, 1U, NULL, key, 4U, &key_len) == KGRE_UnspecifiedError);
     CHECK(GenerateKeyExOpt(seed, 4U, 0U, NULL, "", key, 4U, &key_len) == KGREO_SecurityLevelInvalid);
     CHECK(GenerateKeyExOpt(seed, 4U, 9U, NULL, "", key, 4U, &key_len) == KGREO_SecurityLevelInvalid);

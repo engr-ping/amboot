@@ -1,5 +1,5 @@
 
-你是一位资深的autosar bootlodaer 开发工程师，非常了解misar-c规则，现在要设计一个平台话的boot loader方案用于mcu的启动刷写开发，用于适配不同的项目和不同的mcu硬件平台，这个boot的名字就叫做aboot(auto mcu boot)
+你是一位资深的autosar bootlodaer 开发工程师，非常了解misar-c规则，现在要设计一个平台话的boot loader方案用于mcu的启动刷写开发，用于适配不同的项目和不同的mcu硬件平台，这个boot的名字就叫做amboot(auto mcu boot)
 
 UDS_S32K144_Bootloader-masters是参考项目，不是代码改写范围
 
@@ -213,7 +213,7 @@ typedef struct {
 
 实现位置与约束：
 
-- BootTable 定义与只读数据放在 SBL 侧（`aboot/sbl/boot_table.c`，接口 `aboot/include/aboot/boot_table.h`），**只链接进 SBL**。
+- BootTable 定义与只读数据放在 SBL 侧（`boot/sbl/boot_table.c`，接口 `amboot/include/amboot/boot_table.h`），**只链接进 SBL**。
 - SBL 的 `flash_service` / `flash_engine` 通过 `boot_table_get()`、`boot_table_find_by_address()` 校验 `0x34 RequestDownload` 目标、`0x31 FF00/FF02` 擦除范围、`flash_engine_program()` 可写范围和 `mark_app_valid` 目标；禁止用 PBL 的 App 描述符表做刷写范围决定。
 - PBL 不链接 `sbl/boot_table.c`，不解析 BootTable；PBL 只负责把 SBL 镜像下载到固定 RAM 窗口并校验/跳转。
 - PBL 的正常启动 App 候选选择仍使用其极简 App 描述符表（启动策略与刷写段表解耦）；如同时调整 PBL 可启动 App 槽位，则需同步对应启动描述配置与链接脚本，但**刷写分区/段的调整不需要修改 PBL 代码或镜像**。
@@ -459,10 +459,10 @@ bool     hal_signature_verify(uint32_t addr, uint32_t len);
 ## 10. 目录结构建议
 
 ```
-aboot/
-├── include/aboot/         # 公共头文件与平台配置（boot_table.h 等）
+amboot/
+├── include/amboot/         # 公共头文件与平台配置（boot_table.h 等）
 ├── core/                  # L3 平台无关核心
-│   ├── boot_main.c        # PBL 决策/入口 + 共用刷写模式入口（按 ABOOT_IS_PBL 裁剪）
+│   ├── boot_main.c        # PBL 决策/入口 + 共用刷写模式入口（按 AMBOOT_IS_PBL 裁剪）
 │   ├── boot_manager.c
 │   ├── app_table.c        # PBL App 候选表（不参与 SBL 刷写范围）
 │   ├── boot_jump.c
@@ -470,8 +470,8 @@ aboot/
 │   ├── sbl_loader.c
 │   ├── boot_persist.c
 │   ├── crc32.c
-│   └── aboot_app.c
-├── protocol/              # L4
+│   └── amboot_app.c
+├── pbl/protocol/              # L4
 │   ├── isotp.c
 │   ├── flash_service.c    # SBL 侧使用 BootTable 校验下载/擦除范围
 │   ├── uds_server.c
@@ -500,8 +500,8 @@ aboot/
 
 - **修改启动流程前**：确认不引入阶段 1 的外设访问；新增判断若需外设，必须归入 `boot_flash_mode_init()` 之后。
 - **新增共享字段**：必须在 `BootManager_t` 中成对定义原值/反码，并使用 `boot_mgr_write_pair` / `boot_mgr_read_pair`。
-- **新增 APP 分区**：更新 PBL 启动候选表及对应 App 链接脚本，保持 4KB 对齐，确认描述符表按优先级排序；**SBL 刷写段**只更新 `aboot/sbl/boot_table.c` 的 BootTable 条目与对应 App 链接脚本，不得修改 PBL 来适配刷写段变化。
-- **保持 SBL 独立裁剪**：SBL 不链接 `app_table.c`、`boot_jump.c`、`sbl_loader.c`、`aboot_app.c`；PBL 不链接 `flash_engine.c` 与 `sbl/boot_table.c`。构建脚本必须显式维护两套源码清单，新增模块时按归属加入对应目标。
+- **新增 APP 分区**：更新 PBL 启动候选表及对应 App 链接脚本，保持 4KB 对齐，确认描述符表按优先级排序；**SBL 刷写段**只更新 `boot/sbl/boot_table.c` 的 BootTable 条目与对应 App 链接脚本，不得修改 PBL 来适配刷写段变化。
+- **保持 SBL 独立裁剪**：SBL 不链接 `app_table.c`、`boot_jump.c`、`sbl_loader.c`、`amboot_app.c`；PBL 不链接 `flash_engine.c` 与 `sbl/boot_table.c`。构建脚本必须显式维护两套源码清单，新增模块时按归属加入对应目标。
 - **移植新 MCU**：只改 L1/L2，不修改 L3 逻辑；按 8.3 清单逐项验证。
 - **构建方式**：使用 CMake + GCC（主机测试默认 CTest；S32K144 交叉目标使用 `arm-none-eabi-gcc`），不要新增或恢复 Makefile。
 - **禁止**：在 App 中直接擦写持久化扇区；在 PBL 正常路径启动看门狗；将 `VTOR` 写 0 后不恢复；在 PBL 中解析/硬编码 SBL 刷写段表。
@@ -514,9 +514,9 @@ aboot/
 
 | 目标 | 必须包含 | 明确排除 |
 |---|---|---|
-| PBL（`ABOOT_PLATFORM_S32K144`，不定义 `ABOOT_TARGET_SBL`） | `core/app_table.c`、`core/boot_jump.c`、`core/boot_main.c`、`core/boot_manager.c`、`core/boot_persist.c`、`core/crc32.c`、`core/sbl_loader.c`、`protocol/*`、PAL | `core/flash_engine.c`、`sbl/boot_table.c`、`core/aboot_app.c` |
-| RAM SBL（`ABOOT_PLATFORM_S32K144` + `ABOOT_TARGET_SBL`） | `sbl/boot_table.c`、`sbl/sbl_api.c`、`core/flash_engine.c`、`core/boot_persist.c`（保存/擦除）、`core/crc32.c`、Flash/中断/内存 PAL（不含 `protocol/*`） | `core/app_table.c`、`core/boot_jump.c`、`core/sbl_loader.c`、`core/aboot_app.c` |
-| App（`amboot/app`） | `core/aboot_app.c`、`core/boot_manager.c`、`hal_system` PAL | 全部 bootloader 协议与刷写代码（PBL/SBL 负责） |
+| PBL（`AMBOOT_PLATFORM_S32K144`） | `pbl/core/app_table.c`、`pbl/core/boot_jump.c`、`pbl/core/boot_main.c`、`common/core/boot_manager.c`、`pbl/core/boot_persist.c`、`boot/pbl/core/crc32.c`、`pbl/core/sbl_loader.c`、`pbl/protocol/*`、PAL | `sbl/flash_engine.c`、`sbl/boot_table.c`、`common/core/amboot_app.c` |
+| RAM SBL（`AMBOOT_PLATFORM_S32K144`） | `sbl/boot_table.c`、`sbl/sbl_api.c`、`sbl/flash_engine.c`、`sbl/boot_persist.c`（保存/擦除）、Flash/中断/内存 PAL（不含 `pbl/protocol/*`） | `pbl/core/app_table.c`、`pbl/core/boot_jump.c`、`pbl/core/sbl_loader.c`、`common/core/amboot_app.c` |
+| App（`amboot/app`） | `common/core/amboot_app.c`、`common/core/boot_manager.c`、`hal_system` PAL | 全部 bootloader 协议与刷写代码（PBL/SBL 负责） |
 
 - 主机模拟测试同样区分 PBL/SBL 库：`test_uds_sbl` 使用裁剪后的 SBL 源码集合链接，确保 SBL 不依赖 PBL 专属符号。
 - SBL 链接窗口 `0x1FFF8000` 大小 16 KB；新增 SBL 模块后需检查 `.text + .rodata + .data + .bss` 不超过 16 KB。
@@ -530,10 +530,10 @@ aboot/
 
 | Subagent 任务 | 负责范围 | 交付与约束 |
 |---|---|---|
-| 架构/文档 | `.agent/agent.md`、根目录 `doc/*`、`aboot/README.md` | 记录软件架构、API、移植、S32K144 内存方案、SBL 独立编译/生产 BIN、BootTable、CMake 构建与验证步骤；不修改核心代码 |
-| 核心/启动 | `core/`、`include/aboot/` | 保持 C1–C8；不引入平台头文件；核心不链接 BootTable 到 PBL |
+| 架构/文档 | `.agent/agent.md`、根目录 `doc/*`、`amboot/README.md` | 记录软件架构、API、移植、S32K144 内存方案、SBL 独立编译/生产 BIN、BootTable、CMake 构建与验证步骤；不修改核心代码 |
+| 核心/启动 | `core/`、`include/amboot/` | 保持 C1–C8；不引入平台头文件；核心不链接 BootTable 到 PBL |
 | SBL/BootTable/PAL | `sbl/`、`hal/pal/`、`hal/pal/s32k144/` | SBL 独立裁剪源码清单；BootTable 仅在 SBL；S32K144 寄存器实现与链接脚本 |
-| 协议/UDS | `protocol/` | BootTable 范围校验收口在 SBL 侧；PBL 不解析 BootTable；保持 UDS 行为与测试 |
+| 协议/UDS | `pbl/protocol/` | BootTable 范围校验收口在 SBL 侧；PBL 不解析 BootTable；保持 UDS 行为与测试 |
 | 测试 | `tests/` | 覆盖 BootTable 校验、PBL/SBL 裁剪链接、刷写流程、零外设路径、BootManager、ISO-TP；只改 tests |
 | 构建集成 | `CMakeLists.txt` | CMake + GCC 主机测试与 ARM 交叉目标；不得恢复 Makefile；验证两套裁剪源码清单 |
 

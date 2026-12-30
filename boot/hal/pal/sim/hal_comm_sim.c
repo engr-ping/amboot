@@ -1,11 +1,11 @@
 /*
- * aboot - simulated CAN transport.
+ * amboot (auto mcu bootloader) - simulated CAN transport.
  *
  * RX queue: frames injected by the test (tester -> ECU).
  * TX queue: frames produced by the ECU (ECU -> tester).
  */
 #include "hal/hal_comm.h"
-#include "aboot/aboot_config.h"
+#include "amboot/ambootcfg.h"
 #include "sim_board.h"
 
 #define SIM_CAN_QUEUE_DEPTH 32U
@@ -71,7 +71,7 @@ int hal_comm_send(const hal_comm_frame_t *frame, uint32_t timeout_ms)
             fc[0] = 0x30U;
             fc[1] = s_auto_fc_bs;
             fc[2] = s_auto_fc_stmin;
-            sim_can_inject_fd(ABOOT_CAN_REQUEST_ID, fc, 3U, frame->extended, false);
+            sim_can_inject_fd(AMBOOT_CAN_REQUEST_ID, fc, 3U, frame->extended, false);
         }
     }
 

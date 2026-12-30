@@ -15,6 +15,7 @@
 #define URC_SUB_FUNCTION_NOT_SUPPORTED 0x12u
 #define URC_INCORRECT_MSG_LENGTH       0x13u
 #define URC_CONDITIONS_NOT_CORRECT     0x22u
+#define URC_REQUEST_SEQUENCE_ERROR     0x24u
 #define URC_REQUEST_OUT_OF_RANGE       0x31u
 #define URC_SECURITY_ACCESS_DENIED     0x33u
 
@@ -30,6 +31,7 @@
 
 /* ECUReset sub-functions */
 #define UDS_SUB_RESET_HARD            0x01u
+#define UDS_SUB_RESET_KEY_OFF_ON      0x02u
 #define UDS_SUB_RESET_SOFT            0x03u
 
 /* TesterPresent sub-functions */

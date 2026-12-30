@@ -1,8 +1,8 @@
 /*
- * aboot - host simulation board hooks.
+ * amboot (auto mcu bootloader) - host simulation board hooks.
  */
-#ifndef ABOOT_SIM_BOARD_H
-#define ABOOT_SIM_BOARD_H
+#ifndef AMBOOT_SIM_BOARD_H
+#define AMBOOT_SIM_BOARD_H
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -14,6 +14,7 @@ void sim_reset_all(void);
 
 /* Flash / RAM test helpers. */
 void sim_flash_reset(void);
+void sim_flash_set_read_delay(uint32_t ms);
 void sim_flash_set(uint32_t addr, const uint8_t *data, uint32_t len);
 const uint8_t *sim_flash_ptr(uint32_t addr);
 void sim_ram_reset(void);
@@ -58,4 +59,4 @@ void sim_can_set_auto_fc(bool enable, uint8_t block_size, uint8_t st_min);
 bool sim_can_pop_tx(hal_comm_frame_t *frame);
 uint32_t sim_can_tx_count(void);
 
-#endif /* ABOOT_SIM_BOARD_H */
+#endif /* AMBOOT_SIM_BOARD_H */

@@ -1,6 +1,10 @@
 #include "Uds.h"
-#include "aboot/aboot_app.h"
+#include "amboot/amboot_app.h"
 #include "hal/hal_system.h"
+#ifdef AMBOOT_APP_POLLING
+#include "hal/hal_comm.h"
+#include "hal/hal_time.h"
+#endif
 #include <string.h>
 
 /* ---- Module-local state ---- */
@@ -21,19 +25,22 @@ bool Uds_ResetRequested = false;
 /* Boot-jump pending flag — set by Uds_BootJump_Trigger, cleared after response sent */
 static bool boot_jump_pending = false;
 
-/* ---- OSAL timer for S3 session timeout ---- */
+static uint32_t s3_last_ms;
 
-static Osal_TimerHandle s3_timer;
-
-static void Uds_S3_TimeoutCallback(Osal_TimerHandle arg)
+static uint32_t Uds_NowMs(void)
 {
-    (void)arg;
-    Uds_SessionState = UDS_SESSION_DEFAULT;
+#ifdef AMBOOT_APP_POLLING
+    return hal_time_get_ms();
+#else
+    return Osal_GetTickMs();
+#endif
 }
 
-static void Uds_ResetS3Timer(void)
+static void Uds_CheckS3(void)
 {
-    Osal_TimerReset(s3_timer, 100u);
+    if (Uds_NowMs() - s3_last_ms >= UDS_S3_TIMEOUT_MS) {
+        Uds_SessionState = UDS_SESSION_DEFAULT;
+    }
 }
 
 /* ---- Boot jump trigger (called from Uds_Routine.c) ---- */
@@ -42,7 +49,7 @@ void Uds_BootJump_Trigger(void)
 {
     /* JumpToBoot has no deferred 0x11 response: clear any stale pending
      * response and set the upgrade request now. */
-    aboot_app_request_upgrade();
+    amboot_app_request_upgrade();
     boot_jump_pending = true;
 }
 
@@ -61,8 +68,7 @@ void Uds_Init(void)
     memset(req_data,  0, sizeof(req_data));
     memset(resp_data, 0, sizeof(resp_data));
 
-    s3_timer = Osal_TimerCreate("S3", UDS_S3_TIMEOUT_MS, true, NULL, Uds_S3_TimeoutCallback);
-    Osal_TimerStart(s3_timer, 100u);
+    s3_last_ms = Uds_NowMs();
 }
 
 /* ---- Reception ------------------------------------------------------- */
@@ -76,7 +82,7 @@ void Uds_RxIndication(const Can_MessageType *msg)
         return;
     }
 
-    /* Support both aboot ISO-TP single frames (classic CAN SF: PCI length
+    /* Support both amboot (auto mcu bootloader) ISO-TP single frames (classic CAN SF: PCI length
      * in the low nibble, payload follows) and direct raw UDS payloads used
      * by the host unit tests. */
     if (((msg->data[0] & 0xF0u) == 0x00u) &&
@@ -100,6 +106,7 @@ void Uds_RxIndication(const Can_MessageType *msg)
         return;
     }
 
+    Uds_CheckS3();
     sid = req_data[0];
 
     switch (sid)
@@ -129,7 +136,7 @@ void Uds_RxIndication(const Can_MessageType *msg)
             break;
     }
 
-    Uds_ResetS3Timer();
+    s3_last_ms = Uds_NowMs();
 
     if (!resp_pending) {
         uds_state = UDS_STATE_IDLE;
@@ -142,6 +149,19 @@ void Uds_RxIndication(const Can_MessageType *msg)
 
 void Uds_MainFunction(void)
 {
+    Uds_CheckS3();
+#ifdef AMBOOT_APP_POLLING
+    Can_MessageType msg;
+    bool extended;
+    if (!resp_pending && !Uds_ResetRequested &&
+        (hal_comm_recv_raw(&msg.id, &extended, msg.data, &msg.dlc, 0u) == 0) &&
+        !extended && (msg.id == UDS_RX_CAN_ID_PHYS) && (msg.dlc > 1u) &&
+        (msg.data[0] > 0u) && (msg.data[0] < msg.dlc)) {
+        msg.isExtended = FALSE;
+        msg.isCanFd = FALSE;
+        Uds_RxIndication(&msg);
+    }
+#endif
     /* Send pending response */
     if (resp_pending) {
         Can_MessageType respMsg;
@@ -150,7 +170,7 @@ void Uds_MainFunction(void)
         respMsg.isExtended = FALSE;
         respMsg.isCanFd    = FALSE;
 
-        /* aboot/tester uses ISO-TP single-frame responses. */
+        /* amboot/tester uses ISO-TP single-frame responses. */
         if (resp_len <= 7u) {
             respMsg.dlc        = (uint8_t)(resp_len + 1u);
             memset(respMsg.data, 0, sizeof(respMsg.data));
@@ -162,7 +182,11 @@ void Uds_MainFunction(void)
             memcpy(respMsg.data, resp_data, resp_len);
         }
 
+#ifdef AMBOOT_APP_POLLING
+        if (hal_comm_send_raw(respMsg.id, false, respMsg.data, respMsg.dlc, UDS_P2_TIMEOUT_MS) == 0) {
+#else
         if (CanIf_Transmit(CANIF_TX_PDU_UDS_RESP, &respMsg) == E_OK) {
+#endif
             resp_pending = false;
             uds_state    = UDS_STATE_IDLE;
 

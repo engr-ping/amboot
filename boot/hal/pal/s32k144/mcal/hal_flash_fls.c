@@ -1,10 +1,10 @@
 /*
- * aboot HAL - S32K144 P-Flash driver on the RTD FTFC backend (Ftfc_Fls_Ip).
+ * amboot (auto mcu bootloader) HAL - S32K144 P-Flash driver on the RTD FTFC backend (Ftfc_Fls_Ip).
  *
  * The RTD job API is asynchronous: SectorErase / Write start a FTFC command and
  * the *Status function must be polled.  This file provides the blocking
  * hal_flash_* contract on top of it.  Every wait is bounded by
- * ABOOT_FLASH_TIMEOUT_LOOPS and reports an error instead of hanging.
+ * AMBOOT_FLASH_TIMEOUT_LOOPS and reports an error instead of hanging.
  *
  * P-Flash only: 512 KB at 0x0000_0000, 4 KB erase sectors, 8-byte program
  * phrases.  Boot-table range checks are done by flash_engine; the bounds check
@@ -16,14 +16,14 @@
 #include <stdint.h>
 
 #include "hal/hal_flash.h"
-#include "aboot/aboot_config.h"
+#include "amboot/ambootcfg.h"
 #include "Ftfc_Fls_Ip.h"
 #include "Ftfc_Fls_Ip_PBcfg.h"
 #include "S32K144_FTFC.h"
 #include "S32K144_MSCM.h"
 
-#define HAL_FLASH_SECTOR_SIZE   ABOOT_FLASH_SECTOR_SIZE
-#define HAL_FLASH_PHRASE_SIZE   ABOOT_FLASH_WRITE_ALIGN
+#define HAL_FLASH_SECTOR_SIZE   AMBOOT_FLASH_SECTOR_SIZE
+#define HAL_FLASH_PHRASE_SIZE   AMBOOT_FLASH_WRITE_ALIGN
 
 /* OCM1 = 3 in MSCM OCMDR disables the flash prefetch buffer (value used by the
  * former register driver). */
@@ -32,10 +32,10 @@
 typedef Ftfc_Fls_Ip_StatusType (*hal_flash_job_status_fn)(void);
 
 static const hal_flash_info_t s_flash_info = {
-    ABOOT_FLASH_BASE,
-    ABOOT_FLASH_SIZE,
-    ABOOT_FLASH_SECTOR_SIZE,
-    ABOOT_FLASH_WRITE_ALIGN
+    AMBOOT_FLASH_BASE,
+    AMBOOT_FLASH_SIZE,
+    AMBOOT_FLASH_SECTOR_SIZE,
+    AMBOOT_FLASH_WRITE_ALIGN
 };
 
 static bool s_driver_initialized = false;
@@ -45,10 +45,10 @@ static bool flash_range_valid(uint32_t addr, uint32_t len)
     bool ok = false;
     /* 无符号减法：addr < base 时 offset 回绕为极大值，范围判断自然失败。
      * 避免 base 为 0 时 'addr >= base' 恒真触发 -Wtype-limits。 */
-    uint32_t offset = addr - ABOOT_FLASH_BASE;
+    uint32_t offset = addr - AMBOOT_FLASH_BASE;
 
-    if ((len > 0U) && (offset < ABOOT_FLASH_SIZE) &&
-        (len <= (ABOOT_FLASH_SIZE - offset))) {
+    if ((len > 0U) && (offset < AMBOOT_FLASH_SIZE) &&
+        (len <= (AMBOOT_FLASH_SIZE - offset))) {
         ok = true;
     }
     return ok;
@@ -71,7 +71,7 @@ static bool ftfc_wait_idle(void)
     uint32_t loops = 0U;
     bool idle = false;
 
-    while (!idle && (loops < ABOOT_FLASH_TIMEOUT_LOOPS)) {
+    while (!idle && (loops < AMBOOT_FLASH_TIMEOUT_LOOPS)) {
         idle = ((IP_FTFC->FSTAT & FTFC_FSTAT_CCIF_MASK) != 0U);
         loops++;
     }
@@ -97,7 +97,7 @@ static int ftfc_wait_job(hal_flash_job_status_fn poll)
     Ftfc_Fls_Ip_StatusType status = STATUS_FTFC_FLS_IP_BUSY;
     uint32_t loops = 0U;
 
-    while ((status == STATUS_FTFC_FLS_IP_BUSY) && (loops < ABOOT_FLASH_TIMEOUT_LOOPS)) {
+    while ((status == STATUS_FTFC_FLS_IP_BUSY) && (loops < AMBOOT_FLASH_TIMEOUT_LOOPS)) {
         status = poll();
         loops++;
     }

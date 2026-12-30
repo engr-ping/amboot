@@ -1,8 +1,8 @@
 /*
- * aboot - application table and candidate selection tests.
+ * amboot (auto mcu bootloader) - application table and candidate selection tests.
  */
 #include "test_common.h"
-#include "aboot/boot_manager.h"
+#include "amboot/boot_manager.h"
 #include "hal/hal_flash.h"
 #include "hal/hal_memory.h"
 
@@ -14,14 +14,14 @@ static int test_descriptor_table(void)
     sim_flash_reset();
     TEST_CHECK(hal_flash_init() == 0);
     TEST_CHECK(app_table_init());
-    TEST_CHECK(app_table_count() == ABOOT_APP_COUNT);
+    TEST_CHECK(app_table_count() == AMBOOT_APP_COUNT);
     TEST_CHECK(app_table_count() == 3U);
 
     desc = app_table_get(0U);
     TEST_CHECK(desc != 0);
-    TEST_CHECK(desc->base_addr == ABOOT_APP0_BASE);
+    TEST_CHECK(desc->base_addr == AMBOOT_APP0_BASE);
     TEST_CHECK(desc->size >= 0x1000UL);
-    TEST_CHECK(app_table_get(ABOOT_APP_COUNT) == 0);
+    TEST_CHECK(app_table_get(AMBOOT_APP_COUNT) == 0);
     return 0;
 }
 
@@ -119,8 +119,8 @@ static int test_priority_and_validity(void)
         TEST_CHECK(found == 2U);
         TEST_CHECK(!app_find_by_address(desc->base_addr + desc->size - 4U,
                                         8U, &found));
-        TEST_CHECK(!app_find_by_address(ABOOT_PBL_BASE, 8U, &found));
-        TEST_CHECK(!app_find_by_address(ABOOT_PERSIST_ADDR, 8U, &found));
+        TEST_CHECK(!app_find_by_address(AMBOOT_PBL_BASE, 8U, &found));
+        TEST_CHECK(!app_find_by_address(AMBOOT_PERSIST_ADDR, 8U, &found));
         TEST_CHECK(!app_find_by_address(desc->base_addr, 0U, &found));
     }
 

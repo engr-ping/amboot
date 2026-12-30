@@ -1,5 +1,5 @@
 /*
- * aboot - Ftfc_Fls_Ip (S32K144 FTFC flash driver) pre-compile configuration.
+ * amboot (auto mcu bootloader) - Ftfc_Fls_Ip (S32K144 FTFC flash driver) pre-compile configuration.
  *
  * Hand-written equivalent of the RTD Fls module generate_PC output
  * (Ftfc_Fls_Ip_Cfg.h).  Consumed by the RTD driver
@@ -8,7 +8,7 @@
  *
  * Geometry follows the SDK S32K144 resource description
  * (Resource_TS_T40D2M30I0R0/resource/CORTEXM_S32K14X_s32k144_lqfp100.properties).
- * aboot uses the P-Flash only; the data-flash region is declared because the
+ * amboot (auto mcu bootloader) uses the P-Flash only; the data-flash region is declared because the
  * driver requires a valid size from its switch table, and the hal layer never
  * addresses it.
  *
@@ -67,7 +67,7 @@
 /* Flash block size used by Ftfc_Fls_Ip_GetBlockNumberFromAddress (SDK Fls.Blocksize). */
 #define FLS_P_BLOCK_SIZE                     0x00080000U
 
-/* Data flash (FlexNVM) as reported by the SDK resource; not used by aboot.
+/* Data flash (FlexNVM) as reported by the SDK resource; not used by amboot (auto mcu bootloader).
  * Size must be one of the driver's switch-table values (0x80000, 0x10000, 0x8000). */
 #define FTFC_D_FLASH_BASE_ADDR               0x10000000UL
 #define FTFC_D_FLASH_SIZE                    0x00010000UL

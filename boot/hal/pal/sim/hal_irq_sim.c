@@ -1,5 +1,5 @@
 /*
- * aboot - simulated interrupt controller.
+ * amboot (auto mcu bootloader) - simulated interrupt controller.
  */
 #include "hal/hal_irq.h"
 #include "sim_board.h"

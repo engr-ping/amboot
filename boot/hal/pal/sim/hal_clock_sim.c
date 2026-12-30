@@ -1,9 +1,9 @@
 /*
- * aboot - simulated clock and pin mux.
+ * amboot (auto mcu bootloader) - simulated clock and pin mux.
  */
 #include "hal/hal_clock.h"
 #include "hal/hal_pinmux.h"
-#include "aboot/aboot_config.h"
+#include "amboot/ambootcfg.h"
 #include "sim_board.h"
 
 static uint32_t s_clock_init_count;
@@ -16,12 +16,12 @@ void hal_clock_init(void)
 
 uint32_t hal_clock_get_cpu_hz(void)
 {
-    return ABOOT_CPU_CLOCK_HZ;
+    return AMBOOT_CPU_CLOCK_HZ;
 }
 
 uint32_t hal_clock_get_bus_hz(void)
 {
-    return ABOOT_BUS_CLOCK_HZ;
+    return AMBOOT_BUS_CLOCK_HZ;
 }
 
 void hal_pinmux_init(void)

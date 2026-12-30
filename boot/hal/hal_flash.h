@@ -1,5 +1,5 @@
 /*
- * aboot HAL - non-volatile memory.
+ * amboot (auto mcu bootloader) HAL - non-volatile memory.
  */
 #ifndef HAL_FLASH_H
 #define HAL_FLASH_H

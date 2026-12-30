@@ -1,5 +1,5 @@
 /*
- * aboot - S32K144 PBL startup code.
+ * amboot (auto mcu bootloader) - S32K144 PBL startup code.
  *
  * Minimal Cortex-M4F startup:
  *   - vector table with a default handler for every exception/IRQ

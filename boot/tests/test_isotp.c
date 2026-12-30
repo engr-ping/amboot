@@ -1,8 +1,8 @@
 /*
- * aboot - ISO-TP transport tests (classic CAN and CAN FD).
+ * amboot (auto mcu bootloader) - ISO-TP transport tests (classic CAN and CAN FD).
  */
 #include "test_common.h"
-#include "protocol/isotp.h"
+#include "pbl/protocol/isotp.h"
 #include "hal/hal_comm.h"
 #include "hal/hal_time.h"
 
@@ -105,8 +105,9 @@ static int test_classic_multi_frame_receive(void)
 static int test_classic_multi_frame_send(void)
 {
     uint8_t message[20];
-    uint8_t fc[3] = { 0x30U, 0x00U, 0x00U };
+    uint8_t fc[3] = { 0x30U, 0x00U, 0x05U };
     hal_comm_frame_t frame;
+    uint32_t start;
     uint32_t i;
 
     for (i = 0U; i < sizeof(message); i++) {
@@ -116,7 +117,9 @@ static int test_classic_multi_frame_send(void)
     sim_can_reset();
     isotp_init(&s_ch, 0x7DFUL, 0x7CFUL, false, false);
     sim_can_inject(0x7DFUL, fc, 3U, false);
+    start = hal_time_get_ms();
     TEST_CHECK(isotp_send(&s_ch, message, sizeof(message), 10U) == 0);
+    TEST_CHECK(hal_time_get_ms() - start == 5U);
 
     TEST_CHECK(sim_can_pop_tx(&frame));
     TEST_CHECK(frame.data[0] == 0x10U && frame.data[1] == 20U);

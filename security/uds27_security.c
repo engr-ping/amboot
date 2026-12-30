@@ -5,6 +5,7 @@
  *   key = seed ^ UDS27_KEY_MASK (0xA5A55A5A), 4-byte big-endian on the wire.
  */
 #include "uds27_security.h"
+#include "uds27_programming.h"
 
 #include <stddef.h>
 
@@ -538,6 +539,14 @@ static VKeyGenResultEx generate_key_ex_impl(const unsigned char *ipSeedArray,
     if ((iSecurityLevel < (unsigned int)UDS27_MIN_SECURITY_LEVEL) ||
         (iSecurityLevel > (unsigned int)UDS27_MAX_SECURITY_SUBFUNCTION)) {
         return KGRE_SecurityLevelInvalid;
+    }
+    if (iSeedArraySize == UDS27_PROGRAMMING_SIZE) {
+        if (iMaxKeyArraySize < UDS27_PROGRAMMING_SIZE) {
+            return KGRE_BufferToSmall;
+        }
+        uds27_programming_key(ipSeedArray, iopKeyArray);
+        *oActualKeyArraySize = UDS27_PROGRAMMING_SIZE;
+        return KGRE_Ok;
     }
     if (iSeedArraySize != UDS27_SEED_SIZE) {
         return KGRE_UnspecifiedError;

@@ -1,8 +1,8 @@
-# aboot 架构设计
+#  架构设计
 
-本文档定义 `aboot` 的分层边界、内存与链接契约、核心数据结构、启动/刷写流程以及 UDS 协议行为。设计目标是在满足硬约束 C1–C8 的前提下，使核心逻辑与 MCU 平台解耦，并支持主机模拟验证。
+本文档定义 `` 的分层边界、内存与链接契约、核心数据结构、启动/刷写流程以及 UDS 协议行为。设计目标是在满足硬约束 C1–C8 的前提下，使核心逻辑与 MCU 平台解耦，并支持主机模拟验证。
 
-> 当前实现状态：L3 核心、HAL 接口、ISO-TP、UDS/刷写服务、主机模拟 PAL、S32K144 PAL、启动/链接脚本与主机测试均已落地；行为契约以 `include/aboot/`、`hal/` 头文件及本文档为准。
+> 当前实现状态：L3 核心、HAL 接口、ISO-TP、UDS/刷写服务、主机模拟 PAL、S32K144 PAL、启动/链接脚本与主机测试均已落地；行为契约以各模块 `include/amboot/`、`hal/` 头文件及本文档为准。
 
 ---
 
@@ -14,9 +14,9 @@
 
 | 组件 | 运行位置 | 负责 | 不负责 |
 |---|---|---|---|
-| **PBL** | P-Flash `0x00000000`，常驻，48 KB | 上电决策与 App 候选选择、跳转；**全部 UDS 服务**（`0x10`、`0x11`、`0x22`、`0x27`、`0x31`、`0x34`、`0x36`、`0x37`、`0x3E`）与 ISO-TP 传输；把 SBL 镜像下载到 RAM 并校验后**调用** SBL；`app_table`、BootManager | 不直接擦写或编程 Flash；不链接 Flash 驱动；不持有刷写段表 |
+| **PBL** | P-Flash `0x00000000`，常驻，48 KB | 上电决策与 App 候选选择、跳转；**全部 UDS 服务**（`0x10`、`0x11`、`0x22`、`0x27`、`0x2E`、`0x31`、`0x34`、`0x36`、`0x37`、`0x3E`）与 ISO-TP 传输；把 SBL 镜像下载到 RAM 并校验后**调用** SBL；`app_table`、BootManager | 不直接擦写或编程 Flash；不链接 Flash 驱动；不持有刷写段表 |
 | **SBL** | 由 PBL 下载到 SRAM_L `0x1FFF8000`，最大 16 KB，PBL 以函数表调用 | **Flash 驱动**：段擦除、8 字节短语编程、回读校验、写 App 有效标记；**Flash 表**：BootTable（允许擦写的段、段边界、段有效魔数）；可选持久化镜像保存 | 不实现 UDS，不处理 ISO-TP，不直接驱动 CAN；不做启动决策；不跳转 App；不接管通信 |
-| **App** | APP0/APP1/APP2 槽位（P-Flash） | 业务功能与应用层诊断（如 `0x11`、`0x22`、`0x31`、`0x3E`）；启动稳定 1 s 后 `aboot_app_boot_confirm()`；收到升级/复位请求后写 BootManager 并软复位，默认由 PBL 在复位后发送 `0x11` 正响应 `0x51 <sub>` | 不实现刷写服务（`0x34`、`0x36`、`0x37`，以及 `0x31` 的 `FF00`/`FF01`/`FF02`）；不擦写 Flash；不写持久化扇区 |
+| **App** | APP0/APP1/APP2 槽位（P-Flash） | 业务功能与应用层诊断；启动稳定 1 s 后 `amboot_app_boot_confirm()`；`10 02` 后接收 `11 02`，写 BootManager 并软复位，PBL 补发 `51 02` | 不实现下载及刷写例程，不擦写 Flash |
 
 ### 0.2 调用关系
 
@@ -27,36 +27,36 @@
 
 刷写一个 App 段的典型调用序列：
 
-1. 上位机 `0x34`（App 段）→ PBL 检查会话与安全、地址和长度，调用 SBL `table_query()` 判定段，调用 SBL `erase_segment()` 擦除；
+1. 上位机 `2E F1 07` 写指纹，`31 01 FF 00` 调用 SBL `erase_segment()` 擦除；`0x34` 由 PBL 检查会话与安全、地址和长度，调用 SBL `table_query()` 判定段；
 2. 上位机 `0x36` 块 → PBL 写入 RAM 暂存缓冲，凑满 8 字节短语后调用 SBL `program_phrase(addr, data8)`；
-3. 上位机 `0x37`、`0x31 FF01` → PBL 校验 CRC，调用 SBL `mark_app_valid()`，清 `upgrade_request`，`attempt_count = 0`；
+3. 上位机 `37`、`31 01 02 02`、`31 01 FF 01` → PBL 回读校验 CRC 和依赖，调用 SBL `mark_app_valid()`，清 `upgrade_request`，`attempt_count = 0`；
 4. 上位机 `0x11` → PBL 请求 SBL 保存持久化镜像（若启用），然后复位。
 
 ### 0.3 构建与输出（三份独立镜像）
 
 | 镜像 | 源工程 / CMake 目标 | 输出 | 链接地址 | 约束 |
 |---|---|---|---|---|
-| PBL | `aboot/s32ds/aboot_pbl`，`arm-pbl` | `aboot-pbl.elf`、`.bin` | Flash `0x0`，48 KB | 代码 + FCF（`0x400`）≤ 48 KB |
-| SBL | `aboot/s32ds/aboot_sbl`，`arm-sbl` | `aboot-sbl.elf`、`.bin`（**独立 BIN**） | RAM `0x1FFF8000`，16 KB | text + data + bss ≤ 16 KB；无 UDS、无 CAN 协议栈 |
-| App | `amboot/app`（独立工程，通过 `../aboot` 链接 `core/boot_manager.c`、`core/aboot_app.c`） | App 镜像（按槽位） | APP0 `0xC000` 起 | 按槽位大小；App 不包含刷写服务 |
+| PBL | `boot/s32ds/amboot_pbl`，`arm-pbl` | `amboot-pbl.elf`、`.bin` | Flash `0x0`，48 KB | 代码 + FCF（`0x400`）≤ 48 KB |
+| SBL | `boot/s32ds/amboot_sbl`，`arm-sbl` | `amboot-sbl.elf`、`.bin`（**独立 BIN**） | RAM `0x1FFF8000`，16 KB | text + data + bss ≤ 16 KB；无 UDS、无 CAN 协议栈 |
+| App | `amboot/app`（独立工程，通过 `../boot` 链接 `common/core/boot_manager.c`、`common/core/amboot_app.c`） | App 镜像（按槽位） | APP0 `0xC000` 起 | 按槽位大小；App 不包含刷写服务 |
 
 - SBL 独立编译，独立生成 `.bin`；PBL 不内嵌 SBL 镜像。
-- SBL 镜像由上位机经 PBL 的 `0x34`、`0x36`、`0x37` 下载到 `0x1FFF8000`，随后 PBL 执行 `0x31 FF01` 校验。
+- SBL 镜像由上位机经 PBL 的 `0x34`、`0x36`、`0x37` 下载到 `0x1FFF8000`，随后 PBL 执行 `31 01 FF 03` 校验。
 - 三份镜像各自维护链接脚本与启动文件，不共享链接清单。
 
 ### 0.4 源文件归属
 
 | 归属 | PBL 链接 | SBL 链接 | 说明 |
 |---|---|---|---|
-| 启动决策 | `core/boot_main.c`（决策部分）、`core/app_table.c`、`core/boot_jump.c`、`core/boot_manager.c` | `core/boot_manager.c`（仅刷写模式所需部分） | SBL 不跳转、不选 App |
-| UDS / ISO-TP | `protocol/uds_server.c`、`protocol/isotp.c`、`protocol/boot_protocol.c`、`protocol/flash_service.c`（PBL 侧） | 无 | SBL 不链接 `protocol/*` |
-| SBL 镜像下载 | `core/sbl_loader.c` | 无 | |
-| Flash 驱动 | 无 | `core/flash_engine.c`、`hal/pal/s32k144/hal_flash_s32k144.c`、`sbl/sbl_api.c` | PBL 不链接 |
+| 启动决策 | `pbl/core/boot_main.c`（决策部分）、`pbl/core/app_table.c`、`pbl/core/boot_jump.c`、`common/core/boot_manager.c` | `common/core/boot_manager.c`（仅刷写模式所需部分） | SBL 不跳转、不选 App |
+| UDS / ISO-TP | `pbl/protocol/uds_server.c`、`pbl/protocol/isotp.c`、`pbl/protocol/boot_protocol.c`、`pbl/protocol/flash_service.c`（PBL 侧） | 无 | SBL 不链接 `pbl/protocol/*` |
+| SBL 镜像下载 | `pbl/core/sbl_loader.c` | 无 | |
+| Flash 驱动 | 无 | `sbl/flash_engine.c`、`hal/pal/s32k144/hal_flash_s32k144.c`、`sbl/sbl_api.c` | PBL 不链接 |
 | Flash 表 | 无 | `sbl/boot_table.c` | PBL 不链接，只通过 API 查询 |
-| 持久化 | `core/boot_persist.c`（只读加载） | `core/boot_persist.c`（保存 / 擦除） | 同一源文件按 `ABOOT_TARGET_SBL` 裁剪 |
-| 公共 | `core/crc32.c`、`include/*`、`hal/pal/s32k144`（时钟、引脚、CAN、时基、看门狗、系统） | `core/crc32.c`、`include/*` | |
+| 持久化 | `pbl/core/boot_persist.c`（只读加载） | `sbl/boot_persist.c`（保存 / 擦除，状态由调用方传入） | 两侧各自独立的源文件 |
+| 公共 | `common/core/boot_manager.c`、`common/include/*`、`hal/pal/s32k144`（时钟、引脚、CAN、时基、看门狗、系统） | `common/core/boot_manager.c`、`common/include/*` | |
 
-> 当前代码尚未完全对齐本节：SBL 仍链接 `protocol/*`，`sbl/sbl_main.c` 仍运行 UDS。对齐改造见 `aboot/README.md` 的待办说明。
+> 代码已与本节对齐：SBL 镜像只链接 `sbl/*`，不包含协议层、`boot_manager.c` 与 CRC32。
 
 ### 0.5 新增约束
 
@@ -65,7 +65,7 @@
 | C9 | SBL 不含任何 UDS、ISO-TP 或 CAN 协议栈代码；对外只暴露 §9.2 函数表 |
 | C10 | PBL 不含 Flash 驱动；所有擦除、编程、有效标记写入都经 SBL 函数表完成 |
 | C11 | SBL 在 FTFC 命令期间屏蔽中断；PBL 的中断服务不得在擦写期间取指（SBL 在 RAM 执行即满足） |
-| C12 | App 不实现刷写服务；App 只通过 `aboot_app_*` 接口与 PBL 交互 |
+| C12 | App 不实现刷写服务；App 只通过 `amboot_app_*` 接口与 PBL 交互 |
 
 ---
 
@@ -74,14 +74,14 @@
 ```text
 ┌──────────────────────────────────────────────────────────────┐
 │ L5  Application (App0 / App1 / App2 ...)                     │
-│   - 启动并稳定运行 1 s 后调用 aboot_app_boot_confirm()       │
+│   - 启动并稳定运行 1 s 后调用 amboot_app_boot_confirm()       │
 │   - 升级/0x11 复位时写 BootManager 后软复位（默认延迟 0x51）│
 ├──────────────────────────────────────────────────────────────┤
-│ L4  Protocol Layer (protocol/)                               │
+│ L4  Protocol Layer (pbl/protocol/)                               │
 │   - ISO-TP (ISO 15765-2)：SF/FF/CF/FC，经典 CAN / 可选 FD     │
-│   - UDS 服务：0x10/0x11/0x22/0x27/0x31/0x34/0x36/0x37/0x3E  │
+│   - UDS 服务：10/11/22/27/2E/31/34/36/37/3E（十六进制）     │
 │   - 会话、S3 超时、安全访问、下载暂存与刷写例程              │
-│   - 仅在刷写模式激活（PBL 与 RAM SBL 各运行一份配置）        │
+│   - 仅由 PBL 在刷写模式激活，RAM SBL 不运行协议栈           │
 ├──────────────────────────────────────────────────────────────┤
 │ L3  Boot Core (core/) —— 平台无关                            │
 │   - 正常启动决策、多 App 优先级选择、耗尽位图、失败计数      │
@@ -108,8 +108,8 @@
 - L3 核心通过 `hal/*.h` 声明的抽象接口访问硬件，不直接访问任何寄存器，也不 `#include` 平台芯片头文件（如 `S32K144.h`）。
 - L1 是接口头文件集合；具体实现位于 L2（`hal/pal/sim/`、`hal/pal/s32k144/`），由构建时选择的平台宏决定链接哪一份。
 - L4 只调用 L3 的 `flash_engine_*`、`sbl_loader_*`、`boot_mgr_*`、`boot_persist_*` 等接口与 L1 通信/时间接口。
-- App 侧只需集成 `boot_manager`/`aboot_app` 与 HAL 实现（以及自己的链接脚本），不依赖协议层。
-- 编译器扩展（`__attribute__`、内联汇编等）集中在 `include/aboot/compiler.h` 与 PAL 中，核心保持 GCC/Clang 可编译（这是相对严格 MISRA-C:2012 的显式偏差）。
+- App 侧只需集成 `boot_manager`/`amboot_app` 与 HAL 实现（以及自己的链接脚本），不依赖协议层。
+- 编译器扩展（`__attribute__`、内联汇编等）集中在 `common/include/amboot/compiler.h` 与 PAL 中，核心保持 GCC/Clang 可编译（这是相对严格 MISRA-C:2012 的显式偏差）。
 
 ---
 
@@ -117,19 +117,19 @@
 
 | 层 | 模块/文件 | 职责 |
 |---|---|---|
-| L3 | `core/boot_main.c` | `boot_decide()` 纯决策：判断升级请求、选择候选、更新计数与当前 App；`boot_main()` 总入口；`boot_main_step()` 状态机；`boot_flash_mode_init()`/`boot_flash_mode_step()` 刷写入口；弱定义 `boot_protocol_init/poll` 便于无协议单元测试 |
-| L3 | `core/boot_manager.c` | 定义 `.boot_mgr` 段中的 `g_boot_mgr`；成对读写（反码优先 + DMB）；结构体有效性与逐字段修复；升级请求/当前 App/尝试计数/待发 `0x51` 响应访问 |
-| L3 | `core/app_table.c` | PBL 专用：静态 `g_app_table`（优先级顺序）；初始化校验（4 KB 对齐、范围、不与 PBL/持久化扇区重叠、槽位互不重叠）；签名与向量表校验；候选选择；RAM 耗尽位图 |
+| L3 | `pbl/core/boot_main.c` | `boot_decide()` 纯决策：判断升级请求、选择候选、更新计数与当前 App；`boot_main()` 总入口；`boot_main_step()` 状态机；`boot_flash_mode_init()`/`boot_flash_mode_step()` 刷写入口；弱定义 `boot_protocol_init/poll` 便于无协议单元测试 |
+| L3 | `common/core/boot_manager.c` | 定义 `.boot_mgr` 段中的 `g_boot_mgr`；成对读写（反码优先 + DMB）；结构体有效性与逐字段修复；升级请求/当前 App/尝试计数/待发 `0x51` 响应访问 |
+| L3 | `pbl/core/app_table.c` | PBL 专用：静态 `g_app_table`（优先级顺序）；初始化校验（4 KB 对齐、范围、不与 PBL/持久化扇区重叠、槽位互不重叠）；签名与向量表校验；候选选择；RAM 耗尽位图 |
 | L3/SBL | `sbl/boot_table.c` | SBL 专用：内嵌 `BootTable`，定义 SBL 允许擦写的 Flash 段；提供表有效性、条目查找和地址范围匹配；PBL 不链接该文件 |
-| L3 | `core/boot_jump.c` | 再次校验 App 向量表（MSP/PC），关中断、写 VTOR、DMB/ISB、设 MSP、跳转；不初始化任何外设 |
-| L3 | `core/flash_engine.c` | Flash 访问范围策略：只允许 App 槽位擦写，PBL 与持久化扇区保护；擦除扇区对齐；编程 8 字节对齐；校验/CRC 分块；`flash_engine_mark_app_valid()` 写有效短语 |
-| L3 | `core/sbl_loader.c` | 接收 SBL 镜像到 SRAM_L 执行窗口；顺序写校验；CRC 与函数表头校验；校验后交由 SBL 函数表调用（不跳转） |
-| L3 | `core/boot_persist.c` | 可选持久化镜像（默认关闭）：有效性校验、读到 RAM 镜像、从 RAM SBL 保存、擦除 |
-| L3 | `core/crc32.c` | 软件按位 CRC32（IEEE 802.3 反射多项式 `0xEDB88320`），代码体积小、无查表 |
-| L3 | `core/aboot_app.c` | App 侧 `aboot_app_boot_confirm()`（清零 `attempt_count`）、`aboot_app_request_upgrade()`（置升级请求并清除待发响应）与 `aboot_app_request_reset_to_boot()`（置升级请求并登记延迟 `0x51 <sub>`） |
-| L4 | `protocol/isotp.c` | ISO 15765-2 传输层：单帧/首帧/连续帧/流控；接收非阻塞状态机；发送阻塞；经典 CAN 与 CAN-FD |
-| L4 | `protocol/flash_service.c` | 下载会话状态：RequestDownload 参数、TransferData 8 字节短语暂存与补齐、完整性/CRC 校验、擦除与例程动作 |
-| L4 | `protocol/uds_server.c` | UDS 服务分发、会话与安全状态、S3 定时、负响应/NRC 0x78、延迟动作（复位） |
+| L3 | `pbl/core/boot_jump.c` | 再次校验 App 向量表（MSP/PC），关中断、写 VTOR、DMB/ISB、设 MSP、跳转；不初始化任何外设 |
+| L3 | `sbl/flash_engine.c` | Flash 访问范围策略：只允许 App 槽位擦写，PBL 与持久化扇区保护；擦除扇区对齐；编程 8 字节对齐；校验/CRC 分块；`flash_engine_mark_app_valid()` 写有效短语 |
+| L3 | `pbl/core/sbl_loader.c` | 接收 SBL 镜像到 SRAM_L 执行窗口；顺序写校验；CRC 与函数表头校验；校验后交由 SBL 函数表调用（不跳转） |
+| L3 | `pbl/core/boot_persist.c` | 可选持久化镜像（默认关闭）：有效性校验、读到 RAM 镜像、从 RAM SBL 保存、擦除 |
+| L3 | `pbl/core/crc32.c` | 软件按位 CRC32（IEEE 802.3 反射多项式 `0xEDB88320`），代码体积小、无查表 |
+| L3 | `common/core/amboot_app.c` | App 侧 `amboot_app_boot_confirm()`（清零 `attempt_count`）、`amboot_app_request_upgrade()`（置升级请求并清除待发响应）与 `amboot_app_request_reset_to_boot()`（置升级请求并登记延迟 `0x51 <sub>`） |
+| L4 | `pbl/protocol/isotp.c` | ISO 15765-2 传输层：单帧/首帧/连续帧/流控；接收非阻塞状态机；发送阻塞；经典 CAN 与 CAN-FD |
+| L4 | `pbl/protocol/flash_service.c` | 下载会话状态：RequestDownload 参数、TransferData 8 字节短语暂存与补齐、完整性/CRC 校验、擦除与例程动作 |
+| L4 | `pbl/protocol/uds_server.c` | UDS 服务分发、会话与安全状态、S3 定时、负响应/NRC 0x78、延迟动作（复位） |
 | L1 | `hal/*.h` | Flash、系统控制、时钟、引脚、通信、时间、看门狗、中断、RAM、CRC 抽象接口 |
 | L2 | `hal/pal/common/hal_crc_sw.c` | 软件 CRC HAL 默认实现（可被平台硬件 CRC 覆盖） |
 | L2 | `hal/pal/sim/*` | 主机模拟：`g_flash[]`/`g_ram[]`、CAN 收发队列、时间可推进、控制转移 hook、外设初始化计数器（验证正常路径零初始化） |
@@ -147,10 +147,11 @@
 | 区域 | 起始地址 | 大小 | 说明 |
 |---|---|---|---|
 | PBL | `0x00000000` | 48 KB（`0xC000`） | 含初始向量表；复位向量指向 PBL 入口；首个 4 KB 扇区永不被运行期擦除 |
-| APP0 | `0x0000C000` | 160 KB（`0x28000`） | 优先级最高；4 KB 对齐 |
-| APP1 | `0x00034000` | 160 KB（`0x28000`） | 次优先级 |
-| APP2 | `0x0005C000` | 140 KB（`0x23000`） | 最低优先级 |
-| 持久化扇区（可选） | `0x0007F000` | 4 KB（`0x1000`） | 仅当 `ABOOT_PERSIST_ENABLED=1` 时使用，归属 `boot_persist.c` |
+| APP0 | `0x0000C000` | 384 KiB（`0x60000`） | 优先级最高；末尾 8 字节保留 |
+| APP1 | `0x0006C000` | 36 KiB（`0x9000`） | 次优先级 |
+| APP2 | `0x00075000` | 36 KiB（`0x9000`） | 最低优先级 |
+| 指纹 | `0x0007E000` | 4 KiB | 专用 F107 扇区 |
+| 持久化扇区（可选） | `0x0007F000` | 4 KB（`0x1000`） | 仅当 `AMBOOT_PERSIST_ENABLED=1` 时使用，归属 `boot_persist.c` |
 | P-Flash 末尾 | `0x00080000` | — | 512 KB 总容量 |
 
 约束：
@@ -167,22 +168,22 @@
 | SBL 执行区 | `0x1FFF8000`（SRAM_L 内） | 16 KB（`0x4000`） | 仅刷写模式使用；PBL 通过 UDS 接收写入后调用 SBL，SBL 不被跳转接管 |
 | SRAM_L 其余 | `0x1FFFC000`–`0x1FFFFFFF` | 16 KB | PBL/App 可用；SBL 不用区域不得覆盖 |
 | SRAM_U 其余 | `0x20000040`–`0x20007FFF` | — | PBL/App 栈、堆、通信缓冲；栈顶 `0x20008000` |
-| SRAM_L 整体 | `0x1FFF8000` | 32 KB | `ABOOT_RAM_L_BASE/SIZE` |
-| SRAM_U 整体 | `0x20000000` | 32 KB | `ABOOT_RAM_U_BASE/SIZE` |
+| SRAM_L 整体 | `0x1FFF8000` | 32 KB | `AMBOOT_RAM_L_BASE/SIZE` |
+| SRAM_U 整体 | `0x20000000` | 32 KB | `AMBOOT_RAM_U_BASE/SIZE` |
 
-> S32K144 配置把 SRAM_L 与 SRAM_U 作为两个独立 RAM 区域声明（`ABOOT_RAM_REGION_COUNT = 2U`），PAL 的 `hal_ram_range_valid()` 需分别校验，不得依赖两区在地址上相邻。
+> S32K144 配置把 SRAM_L 与 SRAM_U 作为两个独立 RAM 区域声明（`AMBOOT_RAM_REGION_COUNT = 2U`），PAL 的 `hal_ram_range_valid()` 需分别校验，不得依赖两区在地址上相邻。
 
 ### 3.3 链接脚本契约
 
 PBL 与每个 App 的链接脚本**必须**同时满足：
 
 1. **共享区保留**：声明相同的 `BOOT_MGR` 内存区域（ORIGIN `0x20000000`，LENGTH `64`），并把 `g_boot_mgr` 放入 `NOLOAD` 的 `.boot_mgr` 段；该区域必须从 `.bss`、`.data`、栈和堆中排除，且 PBL 与 App 都不对其进行启动清零。
-2. **各自 Flash 起点**：PBL 的 `FLASH ORIGIN = ABOOT_PBL_BASE (0x00000000)`；App N 的 `FLASH ORIGIN = APP_N_BASE`（如 `0xC000`/`0x34000`/`0x5C000`）。
+2. **各自 Flash 起点**：PBL 的 `FLASH ORIGIN = AMBOOT_PBL_BASE (0x00000000)`；App N 的 `FLASH ORIGIN = APP_N_BASE`（`0xC000`/`0x6C000`/`0x75000`），可用长度为槽位大小减 8 字节。
 3. **启动文件 VTOR 约定**：
    - PBL 启动文件**不得改写 `SCB->VTOR`**，也不得在清零后不恢复；复位默认 VTOR=0 即 PBL 向量表基址。
    - App 启动文件应把 `SCB->VTOR` 设置为自身槽位基址 `APP_N_BASE`，随后执行 `DSB/ISB`，确保中断向量跳转到 App 自己的向量表。
    - 跳转方 `boot_jump_to_app()` 在跳转前也会写 `VTOR = app_base`；App 启动代码再次设为同一值，作为防御。
-4. **SBL 链接**：SBL 链接地址固定为 `ABOOT_SBL_BASE`（S32K144 为 `0x1FFF8000`），镜像起始为 SBL 函数表头（§9.2）；PBL 校验后以函数指针调用，不修改 VTOR。
+4. **SBL 链接**：SBL 链接地址固定为 `AMBOOT_SBL_BASE`（S32K144 为 `0x1FFF8000`），镜像起始为 SBL 函数表头（§9.2）；PBL 校验后以函数指针调用，不修改 VTOR。
 5. **极简 PBL 启动**：`SystemInit()` 置空或仅做 FPU 使能与必要 RAM 初始化；**禁止**配置 SCG/PCC/PORT/WDOG、使能 NVIC 中断或打开外设时钟，保证 C2。
 6. **栈顶**：PBL/App 栈顶统一落在 `0x20008000`（SRAM_U 末尾，向下增长），避免侵入 `0x20000000` 起始的 BootManager 保留区。
 
@@ -192,15 +193,15 @@ PBL 与每个 App 的链接脚本**必须**同时满足：
 
 ### 4.1 结构与字段
 
-`BootManager_t` 固定 64 字节（`ABOOT_BOOT_MGR_SIZE = 64`），通过 `__attribute__((section(".boot_mgr"), used))` 定义 `g_boot_mgr`：
+`BootManager_t` 固定 64 字节（`AMBOOT_BOOT_MGR_SIZE = 64`），通过 `__attribute__((section(".boot_mgr"), used))` 定义 `g_boot_mgr`：
 
 | 偏移 | 字段 | 说明 |
 |---|---|---|
 | `0x00` | `struct_magic` / `struct_magic_inv` | 结构有效标志，魔数 `0xA5A55A5A`；最后发布 |
-| `0x08` | `upgrade_request` / `upgrade_request_inv` | 升级请求：`ABOOT_BOOT_REQ_NONE (0x0)` 或 `ABOOT_BOOT_REQ_UPGRADE (0x5A5AA5A5)` |
-| `0x10` | `active_app_index` / `active_app_index_inv` | 当前尝试的 App 索引；无效值 `ABOOT_BOOT_MGR_INVALID_APP (0xFFFFFFFF)` |
+| `0x08` | `upgrade_request` / `upgrade_request_inv` | 升级请求：`AMBOOT_BOOT_REQ_NONE (0x0)` 或 `AMBOOT_BOOT_REQ_UPGRADE (0x5A5AA5A5)` |
+| `0x10` | `active_app_index` / `active_app_index_inv` | 当前尝试的 App 索引；无效值 `AMBOOT_BOOT_MGR_INVALID_APP (0xFFFFFFFF)` |
 | `0x18` | `attempt_count` / `attempt_count_inv` | 唯一失败计数，范围 `0..3` |
-| `0x20` | `reset_response` / `reset_response_inv` | 复位进入刷写模式后由 PBL 补发的 `0x11` 正响应子功能：`ABOOT_BOOT_RESET_RSP_NONE (0)` / `HARD (1)` / `KEY_OFF_ON (2)` / `SOFT (3)`；无待发响应为 `NONE` |
+| `0x20` | `reset_response` / `reset_response_inv` | 复位进入刷写模式后由 PBL 补发的 `0x11` 正响应子功能：`AMBOOT_BOOT_RESET_RSP_NONE (0)` / `HARD (1)` / `KEY_OFF_ON (2)` / `SOFT (3)`；无待发响应为 `NONE` |
 | `0x28` | `reserved[6]` | 填充至 64 字节，防止结构体尺寸漂移 |
 
 魔数选用高熵交替位，避开 `0x00000000`、`0xFFFFFFFF`、`0xDEADBEEF` 等常见填值。
@@ -232,26 +233,29 @@ PBL 与每个 App 的链接脚本**必须**同时满足：
   - 若结构有效，则逐字段修复：
     - 某字段原/反码不匹配 → 写回该字段安全默认值；
     - `upgrade_request` 为 `NONE`/`UPGRADE` 之外的未知值 → 重置为 `NONE`；
-    - `active_app_index` 不是 `INVALID` 且 `>= ABOOT_APP_COUNT` → 重置为 `INVALID`；
-    - `attempt_count > ABOOT_BOOT_MAX_ATTEMPTS (3)` → 重置为 `0`；
+    - `active_app_index` 不是 `INVALID` 且 `>= AMBOOT_APP_COUNT` → 重置为 `INVALID`；
+    - `attempt_count > AMBOOT_BOOT_MAX_ATTEMPTS (3)` → 重置为 `0`；
     - `reset_response` 不属于 `NONE/HARD/KEY_OFF_ON/SOFT`，或 `upgrade_request` 不是 `UPGRADE`（待发响应只对进入刷写模式有意义）→ 重置为 `NONE`。
   - 任何不满足约束的字段都不被信任，只做定点修复，不触碰其他有效字段。
 - `boot_mgr_clear_upgrade_request()` 同时清除 `reset_response`，避免残留的 `0x51` 在后续无关的刷写模式启动时被误发。
-- **`0x51 <sub>` 响应归属**：App 收到 `0x11 0x01`/`0x11 0x03` 后先复位；默认将子功能写入 `reset_response` 再置 `upgrade_request = UPGRADE`，PBL 进入刷写模式完成初始化后由 `uds_server_init()` 发送一次 `[0x51, sub]` 并清除字段。若 App 配置为自行发送正响应，则只置 `upgrade_request` 而不写 `reset_response`；`0x31 01 00 80` JumpToBoot 同样不产生待发 `0x51`。
+- **App 请求升级**：发布请求前先调用 `boot_mgr_init_if_needed()`。调试器直接启动 App 时，PBL 可能尚未初始化共享区；若结构魔数无效，下一次复位时 PBL 会重建整个结构，丢失刚写入的升级请求。已有有效的启动槽位和计数不变。
+- **`0x51 <sub>` 响应归属**：App 在编程会话中收到 `11 02` 后先保存 `reset_response = 2`，再置 `upgrade_request = UPGRADE` 并软复位。PBL 进入刷写模式完成通信初始化后由 `uds_server_init()` 发送 `51 02`，发送成功后清除待发字段。`11 01/03` 可配置为 App 自行响应。抑制正响应或 `31 01 00 80` JumpToBoot 时不保存待发响应。
 
 ### 4.4 单字段失败计数（C5）
 
 - 仅使用 `attempt_count` 一个字段表达启动失败状态，不引入额外的“是否启动成功”布尔标志。
 - 正常跳转 App 前：`attempt_count = old + 1`（写入 `attempt_count` 与 `attempt_count_inv`），随后写入 `active_app_index`。
-- App 稳定运行 1 s 后调用 `aboot_app_boot_confirm()` → `attempt_count = 0`。
+- S32K144 App 完成硬件初始化、创建任务后返回 `main()` 启动 FreeRTOS。CAN 初始化、任务创建或堆分配失败，或调度器意外返回时，请求升级并复位回 PBL。
+- `Diag`（优先级 2）初始化 UDS，每轮调用看门狗喂狗接口、轮询 RTD CAN 并处理 UDS，然后阻塞 1 tick。该任务运行满 1 s 后调用一次 `amboot_app_boot_confirm()` → `attempt_count = 0`。`LED`（优先级 1）每 100 ms 翻转 PTD16，不负责启动确认。
+- App 由 FreeRTOS 独占 SysTick（48 MHz，1 kHz，重装值 47999），UDS S3 与 CAN 超时通过 `hal_time_get_ms()` 读取 OSAL 的内核时基。PBL 仍独立使用轮询式 SysTick。
 - 若 1 s 内发生 HardFault/看门狗复位/掉电，计数保持递增；下次 PBL 启动累计。
-- 达到 `ABOOT_BOOT_MAX_ATTEMPTS = 3` 后，PBL 将当前槽位标记为耗尽并切换下一候选；无候选时进入刷写模式。
+- 达到 `AMBOOT_BOOT_MAX_ATTEMPTS = 3` 后，PBL 将当前槽位标记为耗尽并切换下一候选；无候选时进入刷写模式。
 
 ---
 
 ### 4.5 SBL BootTable（SBL 内嵌刷写段表）
 
-SBL 自带 `BootTable_t`（`include/aboot/boot_table.h`，数据在 `sbl/boot_table.c`）：
+SBL 自带 `BootTable_t`（`boot/sbl/include/amboot/boot_table.h`，数据在 `sbl/boot_table.c`）：
 
 ```c
 typedef struct {
@@ -266,13 +270,12 @@ typedef struct {
     uint32_t version;        /* 1 */
     uint32_t entry_count;    /* <= 8 */
     uint32_t reserved;
-    BootTableEntry_t entries[ABOOT_BOOT_TABLE_MAX_ENTRIES];
+    BootTableEntry_t entries[AMBOOT_BOOT_TABLE_MAX_ENTRIES];
 } BootTable_t;
 ```
 
 - **职责边界**：PBL 的 `flash_service` 对 `0x34`、`0x31` 目标的校验经 SBL `table_query()` 函数完成；`boot_table_*()` 与 `flash_engine` 的范围检查只在 SBL 内部使用。
-- **PBL 无关**：PBL 不链接 `sbl/boot_table.c`、不解析 BootTable；PBL 只接收 SBL 到固定 RAM 窗口并校验 API 头后调用。后续调整刷写段/分区时，仅修改 SBL BootTable 并重新编译 SBL，无需修改 PBL 代码或镜像。
-- **启动候选表分离**：PBL 的 `app_table.c` 仅负责正常启动时选择可启动 App 候选，不参与 SBL 的刷写范围决策；如同时调整 PBL 可启动 App 槽位，则同步更新其启动描述配置和 App 链接脚本。
+- **启动候选表分离**：PBL 不链接 `sbl/boot_table.c`，但会用 `app_table` 复核目标。调整分区时同步更新平台配置和 App 链接脚本并重编三个镜像。
 - **表校验**：`boot_table_is_valid()` 校验魔数、版本、条目数、4 KB 对齐、Flash 范围、PBL 末尾与持久化扇区保护、条目互不重叠；非法配置拒绝擦写。
 
 ---
@@ -281,7 +284,7 @@ typedef struct {
 
 ### 5.1 描述符表
 
-`AppDescriptor_t` 定义于 `include/aboot/app_table.h`：
+`AppDescriptor_t` 定义于 `boot/pbl/include/amboot/app_table.h`：
 
 ```c
 typedef struct {
@@ -292,12 +295,12 @@ typedef struct {
 } AppDescriptor_t;
 ```
 
-`core/app_table.c` 依据 `aboot_config_<platform>.h` 中的宏生成按优先级排序的静态表 `g_app_table[]`（索引 0 优先级最高，S32K144 配置为 APP0/APP1/APP2 三个槽位，最大 `ABOOT_MAX_APPS = 8`）。
+`pbl/core/app_table.c` 依据 `ambootcfg_<platform>.h` 中的宏生成按优先级排序的静态表 `g_app_table[]`（索引 0 优先级最高，S32K144 配置为 APP0/APP1/APP2 三个槽位，最大 `AMBOOT_MAX_APPS = 8`）。
 
 `app_table_init()` 在首次使用时校验：
 
-- `ABOOT_APP_COUNT >= 1` 且 `<= ABOOT_MAX_APPS`；
-- 每个 enabled 槽位的 `valid_magic == ABOOT_APP_VALID_MAGIC (0x55AA55AA)`；
+- `AMBOOT_APP_COUNT >= 1` 且 `<= AMBOOT_MAX_APPS`；
+- 每个 enabled 槽位的 `valid_magic == AMBOOT_APP_VALID_MAGIC (0x55AA55AA)`；
 - `base_addr`、`size` 均为 Flash 扇区大小整数倍且非零；位于 Flash 范围内、起始地址不小于 PBL 末尾；
 - 不与持久化扇区重叠；enabled 槽位彼此不重叠。
 - 校验失败时 `boot_decide()` 直接进入刷写模式，不跳转任何 App。
@@ -316,13 +319,13 @@ typedef struct {
 
 ### 5.3 耗尽位图与选择流程
 
-`core/app_table.c` 维护 RAM 位图 `g_exhausted[ABOOT_APP_COUNT]`（仅本次上电有效，复位清零），用于记住已判定失败的槽位：
+`pbl/core/app_table.c` 维护 RAM 位图 `g_exhausted[AMBOOT_APP_COUNT]`（仅本次上电有效，复位清零），用于记住已判定失败的槽位：
 
 ```text
 app_select_candidate(index, attempt_count):
     active = boot_mgr_get_active_app()
     stored = boot_mgr_get_attempt_count()
-    for i in 0 .. ABOOT_APP_COUNT-1:          # 按优先级从高到低
+    for i in 0 .. AMBOOT_APP_COUNT-1:          # 按优先级从高到低
         if !enabled[i]: continue
         if g_exhausted[i]: continue
         if !app_signature_valid(i): continue
@@ -365,7 +368,7 @@ boot_decide():
 ```text
 boot_main()
   │
-  ├─ if !boot_mgr_is_valid():  if ABOOT_PERSIST_ENABLED: boot_persist_load()
+  ├─ if !boot_mgr_is_valid():  if AMBOOT_PERSIST_ENABLED: boot_persist_load()
   ├─ boot_mgr_init_if_needed(); hal_retention_prepare()
   │
   └─ for (;;) {                                          # 1 ms 主循环
@@ -375,7 +378,7 @@ boot_main()
      }
 
 boot_main_step()
-  ├─ WINDOW（tick 1..ABOOT_BOOT_WINDOW_MS，默认 20）
+  ├─ WINDOW（tick 1..AMBOOT_BOOT_WINDOW_MS，默认 20）
   │     upgrade_request == UPGRADE ─────────────────────► FLASH（不计次数）
   │     每 tick 计数，不做决策
   ├─ WINDOW 结束后执行一次 boot_decide()
@@ -402,7 +405,7 @@ boot_main_step()
 
 ### 6.3 跳转契约
 
-`core/boot_jump.c` 的 `boot_jump_to_app(app_index)`：
+`pbl/core/boot_jump.c` 的 `boot_jump_to_app(app_index)`：
 
 1. 再次读取并校验槽位向量表：MSP 8 字节对齐且指向合法 RAM；PC 为 Thumb 地址且位于该槽位范围。
 2. `hal_disable_irq()` 屏蔽中断。
@@ -430,7 +433,7 @@ boot_main_step()
 | 3 | `hal_time_init()` | 启动毫秒时基（P2/S3/ISO-TP 超时与延迟） |
 | 4 | `hal_irq_init()` | 中断控制器配置（轮询实现可为空） |
 | 5 | `hal_comm_init()` | 初始化 CAN（经典 500 kbps；可选 CAN-FD）等诊断传输 |
-| 6 | `hal_wdog_init()` | 按需启动/配置看门狗（由 `ABOOT_WDOG_ENABLE` 控制；默认仅保持不启用并安全喂狗） |
+| 6 | `hal_wdog_init()` | 按需启动/配置看门狗（由 `AMBOOT_WDOG_ENABLE` 控制；默认仅保持不启用并安全喂狗） |
 | 7 | `hal_flash_init()` | 初始化 Flash 控制器/驱动，为协议层后续擦写做准备 |
 
 随后由状态机进入 FLASH 状态：`boot_flash_mode_init()` 中调用 `boot_protocol_init()`，之后每 tick 执行 `boot_flash_mode_step()`（喂狗 `hal_wdog_feed()` 并执行 `boot_protocol_poll()`）。任何新增外设访问必须放在该初始化点之后；禁止在阶段 1 引入外设依赖。
@@ -441,17 +444,18 @@ boot_main_step()
 
 > 归属：`flash_engine` 仅编译进 SBL；PBL 不含 Flash 引擎（§0.4）。PBL 通过 SBL 函数表使用这些能力。
 
-`core/flash_engine.c` 是所有擦写请求的统一入口，策略如下：
+`sbl/flash_engine.c` 是所有擦写请求的统一入口，策略如下：
 
 | 规则 | 说明 |
 |---|---|
-| 只允许 App 槽位可写 | 擦除/编程范围必须完全位于 Flash 内，且必须完整落入 SBL `BootTable` 中某个 enabled 段；`BootTable` 本身校验不覆盖 PBL 区域（`ABOOT_PBL_BASE .. PBL_BASE+PBL_SIZE`）与持久化扇区（`ABOOT_PERSIST_ADDR .. +ABOOT_PERSIST_SIZE`） |
+| 只允许 App 槽位可写 | 擦除/编程范围必须完全位于 Flash 内，且必须完整落入 SBL `BootTable` 中某个 enabled 段；`BootTable` 本身校验不覆盖 PBL 区域（`AMBOOT_PBL_BASE .. PBL_BASE+PBL_SIZE`）与持久化扇区（`AMBOOT_PERSIST_ADDR .. +AMBOOT_PERSIST_SIZE`） |
 | PBL 保护 | PBL 代码与向量表永远不会被 `flash_engine` 擦写 |
 | 持久化扇区保护 | 普通刷写引擎不写持久化扇区；只有 `boot_persist.c` 在 RAM SBL 中经专用路径访问 |
 | 读操作 | 允许读取整个 Flash 范围（用于签名/向量校验、CRC、校验） |
 | 擦除扇区对齐 | `flash_engine_erase()` 将起始地址向下、结束地址向上对齐到 `hal_flash_info()->sector_size`（S32K144 为 4 KB），并对完整对齐范围重新做可写检查后调用 `hal_flash_erase()` |
 | 编程 8 字节对齐 | `flash_engine_program()` 要求地址与长度满足 `write_align = 8` 字节对齐（整短语编程）；上层 `0x36` 负责把不足 8 字节的尾部补齐 |
-| 校验与 CRC | `flash_engine_verify()`/`flash_engine_crc()` 以 256 字节分块读取/比对/累加 CRC32 |
+| 校验与 CRC | SBL 用 `flash_engine_verify()` 回读比对；PBL 用 `flash_service_check_crc()` 以 256 字节分块读取并累加 CRC32 |
+| F107 | 仅 SBL 专用接口 `write_fingerprint()` 可擦除并写入指纹扇区 |
 | 标记有效 | `flash_engine_mark_app_valid(index)` 在 `slot_end - 8` 处写入 8 字节短语 `{0xFFFFFFFF, 0x55AA55AA}`（低地址字为保持擦除态的 `0xFFFFFFFF`，高地址字 `slot_end - 4` 为有效魔法），保证 8 字节对齐并以短语级原子编程 |
 | 槽位擦除 | `flash_engine_erase_app(index)` 按 SBL `BootTable` 条目擦除整个段 |
 
@@ -465,15 +469,12 @@ SBL 是运行在 SRAM_L `0x1FFF8000`、最大 16 KB 的 Flash 服务例程。PBL
 
 ### 9.1 下载与校验序列
 
-`core/sbl_loader.c` 状态机：`SBL_LOADER_IDLE → SBL_LOADER_RECEIVING → SBL_LOADER_READY → SBL_LOADER_LOADED`。与旧设计的区别：完成后只做校验，不跳转。
+`pbl/core/sbl_loader.c` 状态机：`SBL_LOADER_IDLE → SBL_LOADER_RECEIVING → SBL_LOADER_READY → SBL_LOADER_LOADED`。与旧设计的区别：完成后只做校验，不跳转。
 
-1. `0x34`（目标 `0x1FFF8000`）→ `sbl_loader_begin(size)`：`8 <= size <= ABOOT_SBL_SIZE (16 KB)`，记录 base 与 CRC 初值，状态置为 `RECEIVING`。
+1. `0x34`（目标 `0x1FFF8000`）→ `sbl_loader_begin(size)`：`8 <= size <= AMBOOT_SBL_SIZE (16 KB)`，记录 base 与 CRC 初值，状态置为 `RECEIVING`。
 2. 每个 `0x36` → `sbl_loader_write(offset, data, len)`：严格顺序（`offset == received`），写 SRAM_L，累加 CRC32，收满后置 `READY`。
-3. `0x37` 与 `0x31 FF01` → `sbl_loader_validate(expected_crc, has_crc)`：
-   - 状态为 `READY`，`received == size`；可选 CRC 一致；
-   - 读取 §9.2 的函数表头：`magic == ABOOT_SBL_API_MAGIC`、`version == ABOOT_SBL_API_VERSION`、`image_size` 与下载长度一致；各函数指针位于 `[ABOOT_SBL_BASE, ABOOT_SBL_BASE + size)` 且为 Thumb 地址；
-   - 通过 → 状态 `LOADED`（SBL 可调用）；失败 → 负响应，可重新下载；`sbl_loader_abort()` 回到 IDLE。
-4. 校验通过后**不跳转**。PBL 经 `sbl_loader_api()` 使用函数表：首次使用时惰性调用一次 `init()`，之后 PBL 的 App 段擦除/编程/有效标记（0x34/0x36/0x31 FF01）全部经 `sbl_api_t` 完成；`0x34` 的地址校验调用 `table_query()`，且只接受段起始地址。
+3. `37` 仅结束传输，`31 01 FF 03` 校验 RAM 中的函数表、版本、镜像长度、CRC32 和 Thumb 函数地址（须位于镜像内、48 字节表头之后）。
+4. 校验通过后**不跳转**。PBL 调用 `init()`；校验或初始化失败返回 `71 01 FF 03 01`，需重新下载。完整格式见 [SBL 规范](sbl-build.md)。
 
 ### 9.2 SBL 函数表（调用接口）
 
@@ -481,18 +482,19 @@ SBL 镜像起始为函数表（`.sbl_api` 段，链接到 `0x1FFF8000`）。头�
 
 ```c
 typedef struct {
-    uint32_t magic;          /* ABOOT_SBL_API_MAGIC = 0x53424C31 ('SBL1') */
-    uint32_t version;        /* ABOOT_SBL_API_VERSION = 1 */
+    uint32_t magic;          /* AMBOOT_SBL_API_MAGIC = 0x53424C31 ('SBL1') */
+    uint32_t version;        /* AMBOOT_SBL_API_VERSION = 2 */
     uint32_t image_size;     /* SBL 镜像字节数（须与 PBL 下载长度一致） */
-    uint32_t reserved;
+    uint32_t image_crc;      /* 计算时本字段为零 */
     /* 函数指针，返回 sbl_status_t（0 = 成功，负值 = 错误） */
     int32_t (*init)(void);                                         /* PBL 校验后调用一次：清 .bss，初始化 Flash 驱动 */
-    int32_t (*erase_segment)(uint32_t seg_index);                  /* 按 BootTable 段擦除 */
+    int32_t (*erase_segment)(uint32_t seg_index, uint32_t step);   /* 从末扇区开始，未完成返回 SBL_MORE */
     int32_t (*program_phrase)(uint32_t addr, const uint8_t *data8);/* 编程 8 字节短语 */
     int32_t (*table_query)(uint32_t addr, uint32_t len);           /* 返回段索引（>=0）或负错误 */
     int32_t (*mark_app_valid)(uint32_t seg_index);                 /* 写 0x55AA55AA 有效标记 */
-    int32_t (*persist_save)(void);                                 /* 可选：保存持久化镜像，未启用为 NULL */
+    int32_t (*persist_save)(uint32_t active, uint32_t attempts);
     int32_t (*persist_erase)(void);                                /* 可选：清除持久化镜像，未启用为 NULL */
+    int32_t (*write_fingerprint)(const uint8_t *data);
 } sbl_api_t;
 ```
 
@@ -505,14 +507,13 @@ typedef struct {
 
 - 只在 PBL 调用期间执行；SBL 镜像自带的只读数据（如 BootTable）位于 RAM 中，SBL 执行期间不取 P-Flash 指令或常量。
 - SBL 不初始化 CAN，也不改动时钟；Flash 驱动所需的时钟与 FTFC 访问条件由 PBL 的刷写模式初始化完成（C3）。
-- `table_query()` 的结果是 App 下载与擦除的唯一依据；PBL 的 `app_table` 只用于启动候选选择，二者互不替代。
-- 修改刷写段布局只需修改 SBL 的 BootTable 并重编 SBL（其 `.bin` 随之更新），PBL 无需改动。
+- SBL `table_query()` 和 PBL `app_table` 必须同意目标段；两张表分别编译，使用同一份分区宏。变更布局需同步构建 PBL、SBL 和 App。
 
 ---
 
 ## 10. 可选 Flash 持久化镜像
 
-默认设计只依赖 SRAM_U 保留区跨软复位保存 BootManager，**不写 Flash**。若需覆盖掉电复位/断电重启场景，可启用 `ABOOT_PERSIST_ENABLED = 1`（默认 0），使用 P-Flash 末尾 4 KB 扇区（`0x0007F000`，可配置）：
+默认设计只依赖 SRAM_U 保留区跨软复位保存 BootManager，**不写 Flash**。若需覆盖掉电复位/断电重启场景，可启用 `AMBOOT_PERSIST_ENABLED = 1`（默认 0），使用 P-Flash 末尾 4 KB 扇区（`0x0007F000`，可配置）：
 
 ```c
 typedef struct {
@@ -528,7 +529,7 @@ typedef struct {
 
 规则：
 
-- `boot_persist_is_valid()` 校验魔数对、两个字段的原/反码对，并检查索引/计数在合法范围（`active` 为有效索引 `< ABOOT_APP_COUNT` 或 `ABOOT_BOOT_MGR_INVALID_APP`、`attempt <= 3`）。
+- `boot_persist_is_valid()` 校验魔数对、两个字段的原/反码对，并检查索引/计数在合法范围（`active` 为有效索引 `< AMBOOT_APP_COUNT` 或 `AMBOOT_BOOT_MGR_INVALID_APP`、`attempt <= 3`）。
 - `boot_persist_load()` 仅在 `boot_main()` 发现 RAM BootManager 无效时调用：先 `boot_mgr_init()`，再恢复 `active_app_index`、`attempt_count`，并清除 `upgrade_request`。
 - `boot_persist_save()` 擦除并编程持久化扇区镜像；由 SBL 实现，**只通过 SBL 函数表调用**（PBL 在 `0x11` 复位前请求保存），绝不在 PBL 正常路径或 App 中直接执行。
 - `boot_persist_erase()` 为 SBL 函数，仅在需要重新同步或清除时由 PBL 请求。
@@ -541,13 +542,13 @@ typedef struct {
 
 ### 11.1 ISO-TP 传输层
 
-`protocol/isotp.c` 实现 ISO 15765-2：
+`pbl/protocol/isotp.c` 实现 ISO 15765-2：
 
-- 通道参数：`rx_id` / `tx_id`、`extended`、`fd`；默认 `ABOOT_CAN_REQUEST_ID = 0x682`、`ABOOT_CAN_RESPONSE_ID = 0x602`（11 位标准帧，取自 `include/aboot/aboot_config.h`）。
+- 通道参数：`rx_id` / `tx_id`、`extended`、`fd`；默认 `AMBOOT_CAN_REQUEST_ID = 0x682`、`AMBOOT_CAN_RESPONSE_ID = 0x602`（11 位标准帧，取自 `boot/common/include/amboot/ambootcfg.h`）。
 - 帧类型：SF（单帧）、FF（首帧）、CF（连续帧）、FC（流控：CTS/WT/OVERFLOW）。
-- 经典 CAN（`ABOOT_CAN_FD_ENABLED = 0`）：8 字节帧，SF 最多 7 字节，FF 长度 12 位（首帧最多 6 字节），CF 最多 7 字节，填充 `0x00`。
-- 可选 CAN-FD（`ABOOT_CAN_FD_ENABLED = 1` 且通道 `fd = true`）：64 字节帧，SF 最多 62 字节、FF 多字节长度字段（首帧最多 59 字节）、CF 最多 63 字节，填充 `0xCC`；ISO-TP 通道按 `fd` 标志区分。`hal_comm_frame_t` 同时携带 `extended` 与 `fd`。ISO-TP 层与主机模拟支持 FD；S32K144 PAL 当前仅实现经典 CAN，启用 FD 需扩展 PAL。
-- 接收为 `isotp_poll()` 驱动的非阻塞状态机，`ABOOT_TP_BUFFER_SIZE` 默认 4096；连续帧序号校验、N_Cr 1000 ms 超时复位、SN 错误即复位；缓冲区不足时回送 Overflow FC。
+- 经典 CAN（`AMBOOT_CAN_FD_ENABLED = 0`）：8 字节帧，SF 最多 7 字节，FF 长度 12 位（首帧最多 6 字节），CF 最多 7 字节，填充 `0x00`。
+- 可选 CAN-FD（`AMBOOT_CAN_FD_ENABLED = 1` 且通道 `fd = true`）：64 字节帧，SF 最多 62 字节、FF 多字节长度字段（首帧最多 59 字节）、CF 最多 63 字节，填充 `0xCC`；ISO-TP 通道按 `fd` 标志区分。`hal_comm_frame_t` 同时携带 `extended` 与 `fd`。ISO-TP 层与主机模拟支持 FD；S32K144 PAL 当前仅实现经典 CAN，启用 FD 需扩展 PAL。
+- 接收为 `isotp_poll()` 驱动的非阻塞状态机，`AMBOOT_TP_BUFFER_SIZE` 默认 4096；连续帧序号校验、N_Cr 1000 ms 超时复位、SN 错误即复位；缓冲区不足时回送 Overflow FC。
 - 发送为阻塞流程：发送 FF → 等待 FC（1000 ms）→ 按块大小发送 CF → 必要时等待下一个 FC；`st_min` 非零时以 1 ms 延迟节流。Bootloader 发送响应期间无其他任务，阻塞实现简单且确定。
 - HAL 通信接口以帧为单位（`hal_comm_frame_t`：`id`、`dlc`、`extended`、`fd`、`data[64]`），便于 CAN 标识符/DLC 传递；UART 等字节流可通过单一虚拟 ID 适配。
 
@@ -560,26 +561,25 @@ UDS 服务端只在 PBL 中实现（C9）；SBL 不链接任何 UDS 代码。S32
 | DiagnosticSessionControl | `0x10` | 所有会话 | 否 | 切换默认/编程会话；会话切换会复位安全状态（默认锁定） |
 | ECUReset | `0x11` | 编程会话 | 安全等级 1 | 子功能 `0x01` 硬复位、`0x02` 钥匙关-开、`0x03` 软复位；先发正响应，再执行延迟复位 |
 | ReadDataByIdentifier | `0x22` | 读取类服务（不改变会话/安全状态） | 否 | 读取 DID：`F180`、`F186`、`F189`、`F190`、`F195`（版本/序列/硬件/软件等标识类数据） |
-| SecurityAccess | `0x27` | **仅编程会话** | — | 占位算法：请求种子返回 `0x12345678`；发送 Key 须等于 `seed ^ 0xA5A55A5A` 才解锁安全等级 1；生产前必须替换 |
-| RoutineControl | `0x31` | 编程会话 | 安全等级 1 | 例程 `FF00`/`FF01`/`FF02`，见 11.3；正响应 `[0x71, sub, ridHi, ridLo, 0x00]` |
-| RequestDownload | `0x34` | 编程会话 | 安全等级 1 | PBL 接受两类目标：SBL RAM 窗口 `0x1FFF8000`（直接写 RAM）与 App 槽位（先经 SBL `table_query()` 校验，默认经 SBL 自动擦除）；长操作先发 NRC `0x78` |
+| SecurityAccess | `0x27` | 编程会话 | — | 先 `22 F1 07` 读 30 字节指纹，再 `27 07/08` 交换 16 字节种子/密钥 |
+| WriteDataByIdentifier | `0x2E` | 编程会话 | 安全等级 1 | `F107` 固定 30 字节，SBL 擦除、填充、写入并回读 |
+| RoutineControl | `0x31` | 编程会话 | 安全等级 1 | 见 11.3；只读 `0203` 允许所有会话、无需解锁 |
+| RequestDownload | `0x34` | 编程会话 | 安全等级 1 | SBL RAM 窗口或显式擦除后的 App 段 |
 | TransferData | `0x36` | 编程会话 | 安全等级 1 | 暂存数据，满 8 字节短语写入 Flash；最后不足 8 字节以 `0xFF` 补齐后写入；校验块序号 |
-| RequestTransferExit | `0x37` | 编程会话 | 安全等级 1 | 要求全部字节已接收；可选要求 4 字节大端 CRC（默认关闭） |
+| RequestTransferExit | `0x37` | 编程会话 | 安全等级 1 | 无参数，长度不足返回 `0x13` |
 | TesterPresent | `0x3E` | 所有会话 | 否 | 保持当前会话，重启 S3 定时器；子功能 `0x00`（抑制正响应可兼容） |
 
 补充规则：
 
-- **S3 超时**：`ABOOT_UDS_S3_TIMEOUT_MS = 5000 ms`。超时后自动回到默认会话、锁定安全访问（等级 1 失效）、中止进行中的下载并清空暂存缓冲；`0x3E` 重启 S3 计时。任何有效诊断请求通常也会刷新会话定时器。
-- **安全访问**：`0x27` 只在编程会话可用，其他会话返回会话不允许/条件错误负响应；安全等级 1 未解锁时访问受限服务返回 `securityAccessDenied (0x33)`。占位种子/密钥仅用于联调，`ABOOT_SECURITY_SEED` 与 `ABOOT_SECURITY_KEY_MASK` 可按项目替换，生产版本应实现随机种子与真正的 Seed/Key 算法。
-- **下载目标**：PBL 的 `0x34` 接受两类目标。(a) SBL RAM 窗口 `ABOOT_SBL_BASE (0x1FFF8000)`，大小 `8..16 KB`，数据经 `sbl_loader_*` 直接写入 SRAM_L，此时不需要 SBL 已加载；(b) App 槽位，地址必须是 SBL `table_query()` 判定的 enabled 段起始，长度不超过段大小，且 SBL 已处于 `LOADED` 状态，否则返回 NRC `0x22`。
-- **自动擦除**：`ABOOT_AUTO_ERASE_ON_DOWNLOAD` 默认 `1`；PBL 接受 App 下载请求时经 SBL `erase_segment()` 擦除目标段。可置 0 改用 `0x31 FF00` 显式擦除（PBL 调用 SBL 执行）。
-- **长操作响应**：执行耗时擦除/校验前，先发送负响应 `0x7F <sid> 0x78`（requestCorrectlyReceived-ResponsePending），完成后再发正响应或最终负响应。适用场景包括：`0x34` 自动擦除、`0x31 FF00`、`0x31 FF02`。
-- **`0x34` 正响应格式**：`[0x74, LFI, maxBlock(4B)]`；`LFI = 0x20` 表示其后为 4 字节最大块长度，`maxBlock = 0x0402`（1026 字节 = 1024 字节数据 + 2 字节 `0x36` 请求头 SID + 块序号），与 `ABOOT_UDS_MAX_BLOCK_LENGTH = 1024` 对应。
+- **S3 超时**：`AMBOOT_UDS_S3_TIMEOUT_MS = 5000 ms`。超时后自动回到默认会话、锁定安全访问（等级 1 失效）、中止进行中的下载并清空暂存缓冲；`0x3E` 重启 S3 计时。任何有效诊断请求通常也会刷新会话定时器。
+- **安全访问**：未解锁返回 `0x33`，错误密钥 `0x35`，第 3 次错误 `0x36`，随后 10 秒 `0x37`。伪随机种子及联调密钥算法必须在量产前替换。
+- **下载目标**：`34 00 44 <地址 BE32> <长度 BE32>` 只接受 SBL 基址或已擦除段的起始，App 有效数据不超过 `size - 8`，不自动擦除。返回 `74 20 04 02`，最大请求长度 1026 字节。
+- **长操作**：`FF00`、`0202` 执行前先发 `7F 31 78`。`34` 全段空白检查耗时达到 P2 的一半时发 `7F 34 78`。后续均按 P2* 的一半间隔重发，直到操作完成。
 - **`0x36` 暂存与对齐**：协议层缓存 `TransferData` 数据，凑满 8 字节（S32K144 编程短语）即调用 SBL `program_phrase()` 写入一个完整短语；下载结束时若尾部不足 8 字节，以 `0xFF` 填充到 8 字节后写入，不越出目标区域（尾部仍在槽位/镜像长度范围内；SBL 镜像按长度校验，App 以实际下载长度计算 CRC/校验）。
-- **`0x37` 退出传输**：必须已接收的字节数等于 `0x34` 声明的长度，否则返回条件/长度类负响应；当 `ABOOT_REQUIRE_DOWNLOAD_CRC = 1` 时，请求尾部携带 4 字节大端 CRC32（IEEE 802.3），与接收期间计算的 CRC 不一致则拒绝并返回负响应。默认 `0` 以兼容简单上位机测试。
-- **延迟动作**：系统复位（`0x11` 正响应后）必须**先完整发送响应**再执行。执行延迟动作前可调用 `hal_wdog_feed()`；若启用持久化，复位前 PBL 请求 SBL `persist_save()`（SBL 未加载则跳过）。PBL 自身不写持久化扇区。
-- **App 侧 `0x11` 与 `0x51` 归属**：App 支持 `0x11 0x01`（硬复位）与 `0x11 0x03`（软复位），其他子功能返回 NRC `0x12`，支持抑制正响应位 `0x80`。App 收到请求后设置 BootManager `upgrade_request = UPGRADE` 并软复位，使下一次启动直接进入 PBL 刷写模式：
-  - 默认（`app/config/Uds_Cfg.h` 中 `UDS_RESET_RESPONSE_IN_BOOT = 1`，支持编译期覆盖）：App 不发送 `0x51`，而是把子功能写入 `reset_response`（`ABOOT_BOOT_RESET_RSP_HARD/SOFT`）。PBL 进入刷写模式完成 `hal_comm_init()`/`hal_time_init()` 后，在 `uds_server_init()` 中发送一次 `[0x51, sub]` 并清除字段。
+- **`0x37` 退出传输**：必须接收完整，CRC 校验在独立例程执行。
+- **延迟动作**：只有 `FF01` 提交成功后才接受 `0x11`；未抑制正响应时必须**先完整发送响应**再复位。
+- **App 侧 `0x11` 与 `0x51` 归属**：新增 `10 02` → `11 02` 进入 PBL，由 PBL 补发 `51 02`。原 `11 01/03` 保持可配置的响应归属：
+  - 默认（`app/config/Uds_Cfg.h` 中 `UDS_RESET_RESPONSE_IN_BOOT = 1`，支持编译期覆盖）：App 不发送 `0x51`，而是把子功能写入 `reset_response`（`AMBOOT_BOOT_RESET_RSP_HARD/SOFT`）。PBL 进入刷写模式完成 `hal_comm_init()`/`hal_time_init()` 后，在 `uds_server_init()` 中发送一次 `[0x51, sub]` 并清除字段。
   - `UDS_RESET_RESPONSE_IN_BOOT = 0`：App 在复位前自行发送 `0x51 <sub>`，`reset_response` 保持 `NONE`，PBL 启动后不补发。
   - 抑制正响应时两种配置都不发送 `0x51`，`reset_response = NONE`。
   - App `0x31 01 00 80`（JumpToBoot）只设置 `upgrade_request` 并清除任何残留 `reset_response`，PBL 不会发送 `0x51`。
@@ -590,11 +590,12 @@ UDS 服务端只在 PBL 中实现（C9）；SBL 不链接任何 UDS 代码。S32
 
 | Routine ID | 名称 | 参数 | PBL 行为（SBL 调用） |
 |---|---|---|---|
-| `0xFF00` | Erase | 可选 1 字节段索引；省略表示擦除所有 enabled 段 | 要求 SBL 处于 `LOADED`；先发 NRC `0x78`；逐段调用 SBL `erase_segment()`；全部成功发正响应，失败映射为 NRC |
-| `0xFF01` | Finalize / CRC | 可选 4 字节大端 CRC | 依据上一次下载目标：**SBL 镜像下载后**，执行 `sbl_loader_validate()`（§9.1）；**App 下载后**，校验 CRC，调用 SBL `mark_app_valid(slot)`，清 `upgrade_request`，`attempt_count = 0`，发正响应；上位机随后发 `0x11` |
-| `0xFF02` | Erase App | 可选 1 字节段索引；省略表示全部 enabled 段 | 同 `FF00`，但只针对 App 段（BootTable 中的 enabled 段，不包含 SBL RAM 窗口与 PBL 区域） |
+| `0xFF03` | 校验 SBL | 无 | §9.1，成功才可写指纹 |
+| `0xFF00` | 擦除 | 索引 1 字节 + 段基址 BE32 | 写指纹后，整段由末扇区向前擦除 |
+| `0x0202` | 回读 CRC32 | 大端 4 字节 | 只计有效数据，不含补齐 |
+| `0xFF01` | 检查依赖 | 无 | CRC 通过且指纹、向量和范围合法后标记有效，清升级请求及启动计数 |
 
-> 与旧设计不同，`FF00`/`FF02` 不再由 PBL 拒绝。PBL 运行在 P-Flash 中，但擦写的是 App 段，不包括 PBL 所在扇区，因此可以调用 SBL 执行。只有 SBL 未加载或段非法时才返回 NRC。
+> 例程执行失败用末字节 `01` 表示，格式、条件及顺序错误仍返回 NRC。详见 [刷写需求](pbl-flash-requirements.md)。
 
 ### 11.4 复位类型
 
@@ -604,7 +605,7 @@ UDS 服务端只在 PBL 中实现（C9）；SBL 不链接任何 UDS 代码。S32
 - `0x02` Key Off-On Reset
 - `0x03` Soft Reset
 
-PBL 先发送正响应 `[0x51, sub]`，随后执行延迟复位（`hal_system_reset()`）。启用持久化时，复位前 PBL 请求 SBL `persist_save()`（SBL 未加载则跳过）；PBL 自身不写持久化扇区。复位后由 PBL 重新执行启动决策（此时 `upgrade_request`/`attempt_count` 已按最终化结果更新）。
+启用持久化时，PBL 先请求 SBL `persist_save(active, attempts)`，保存失败返回 NRC `72`，不复位。正常情况下，PBL 确认 `[0x51, sub]` 发送成功后延迟 1 ms 复位，再重新执行启动决策。
 
 ### 11.5 端到端刷写流程（PBL 调用 SBL）
 
@@ -615,17 +616,17 @@ PBL 先发送正响应 `[0x51, sub]`，随后执行延迟复位（`hal_system_re
     │ 并软复位 ────────────────▶│ boot_main() → FLASH 模式          │
     │◀── 0x3E 轮询 ────────────▶│                                   │
     │── 0x10 0x02 ─────────────▶│ 编程会话                          │
-    │── 0x27 种子/密钥 ────────▶│ 安全等级 1 解锁                   │
+    │── 22 F1 07，27 07/08 ────▶│ 读指纹，安全等级 1 解锁           │
     │── 0x34 SBL(0x1FFF8000) ──▶│ sbl_loader_begin()                │
     │── 0x36 ... / 0x37 ───────▶│ 写入 SRAM_L，累计 CRC             │
-    │── 0x31 FF01 ─────────────▶│ sbl_loader_validate()（API 头/CRC）│ SBL 就绪，未跳转
-    │◀── 0x71 01 FF 01 00 ──────│ 状态 LOADED                       │
+    │── 31 01 FF 03 ───────────▶│ sbl_loader_validate()（API 头/CRC）│ SBL 就绪，未跳转
+    │── 2E F1 07 ──────────────▶│ write_fingerprint() ─────────────▶│ 写指纹
+    │── 31 01 FF 00 ───────────▶│ erase_segment(seg, step) ────────▶│ 擦除目标段
     │── 0x34 App(段地址,长度) ─▶│ table_query() ───────────────────▶│ 判定段
-    │                           │ erase_segment(seg) ──────────────▶│ 屏蔽中断，FTFC 擦除，返回
-    │◀── 0x74 20 00000402 ──────│                                   │
+    │◀── 74 20 04 02 ──────────│                                   │
     │── 0x36 数据块 ───────────▶│ 暂存 RAM，满 8 字节调用           │
     │                           │ program_phrase(addr, data8) ─────▶│ 编程并回读校验
-    │── 0x37 (可选 4B 大端 CRC)▶│ 检查长度/CRC                      │
+    │── 37，31 01 02 02 + CRC ─▶│ 检查长度、回读 CRC                │
     │── 0x31 FF01 ─────────────▶│ mark_app_valid(seg) ─────────────▶│ 写有效标记
     │◀── 0x71 01 FF 01 00 ──────│ 清 upgrade_request，attempt_count=0│
     │── 0x11 01 ───────────────▶│ 可选 persist_save() ─────────────▶│
@@ -648,7 +649,7 @@ PBL 先发送正响应 `[0x51, sub]`，随后执行延迟复位（`hal_system_re
 | 无有效 App 或描述符表配置非法 | 不跳转，进入刷写模式等待上位机下发 SBL + App |
 | 向量表非法（MSP/PC 越界或未对齐） | 该槽位不计入候选；若是 SBL 镜像则校验失败可重传 |
 | 固件下载中目标地址越界/试图擦写 PBL 或持久化扇区 | PBL 先做地址与段检查，SBL 同样拒绝并返回错误码；PBL 把错误映射为 UDS 负响应（requestOutOfRange、conditionsNotCorrect 等） |
-| SBL 未加载（非 `LOADED`）时收到 `0x31 FF00/FF02` 或 App 的 `0x34` | PBL 返回 NRC `0x22`（conditionsNotCorrect），不调用 SBL |
+| SBL 未加载时请求 `FF00` 或未擦除即请求 App 下载 | 分别返回 `0x22`、`0x24`，不擦写 |
 | S3 超时（5000 ms） | 回默认会话、锁定安全等级 1、中止下载并清空暂存；`0x3E` 重启 S3 |
 | ISO-TP 序号错误/超时/缓冲区不足 | 接收状态机复位；必要时发送 Overflow FC；上层等待新请求 |
 | SBL 调用返回错误（FTFC 超时、回读不一致等） | PBL 中止当前刷写事务，清空暂存缓冲，返回 NRC `0x72`（generalProgrammingFailure）；SBL 状态保持，下次调用前由 PBL 重新校验 API 头 |

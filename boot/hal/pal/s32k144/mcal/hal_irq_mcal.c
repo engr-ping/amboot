@@ -1,5 +1,5 @@
 /*
- * aboot - S32K144 interrupt setup (flash mode only).
+ * amboot (auto mcu bootloader) - S32K144 interrupt setup (flash mode only).
  *
  * The boot protocol is polling-only and enables no peripheral interrupt.
  * IntCtrl_Ip_Init() is deliberately not called: the generated IntCtrl

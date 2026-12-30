@@ -1,5 +1,5 @@
 /*
- * aboot - Ftfc_Fls_Ip post-build configuration (declarations).
+ * amboot (auto mcu bootloader) - Ftfc_Fls_Ip post-build configuration (declarations).
  *
  * RTD convention: <FlsConfigSet>_InitCfg, FlsConfigSet being the single
  * P-Flash configuration set used by the SBL.

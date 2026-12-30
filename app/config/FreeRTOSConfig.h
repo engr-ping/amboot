@@ -1,13 +1,15 @@
 #ifndef FREERTOS_CONFIG_H
 #define FREERTOS_CONFIG_H
 
+#include "amboot/ambootcfg.h"
+
 /*-----------------------------------------------------------
  * Application specific definitions for FreeRTOS on S32K144.
  *----------------------------------------------------------*/
 
 #define configUSE_PREEMPTION                    1
 #define configUSE_PORT_OPTIMISED_TASK_SELECTION 1
-#define configCPU_CLOCK_HZ                      (112000000UL)
+#define configCPU_CLOCK_HZ                      AMBOOT_CPU_CLOCK_HZ
 #define configTICK_RATE_HZ                      ((TickType_t)1000)
 #define configMAX_PRIORITIES                    (7)
 #define configMINIMAL_STACK_SIZE                ((uint16_t)128)
@@ -51,7 +53,7 @@
 #define INCLUDE_vTaskDelete                     1
 #define INCLUDE_vTaskCleanUpResources           1
 #define INCLUDE_vTaskSuspend                    1
-#define INCLUDE_vTaskDelayUntil                 1
+#define INCLUDE_xTaskDelayUntil                 1
 #define INCLUDE_vTaskDelay                      1
 #define INCLUDE_xTimerPendFunctionCall          1
 #define INCLUDE_xQueueGetMutexHolder            1
@@ -60,8 +62,7 @@
 #define INCLUDE_eTaskGetState                   1
 #define INCLUDE_xTaskAbortDelay                 1
 
-/* Interrupt handler names - prevent FreeRTOS from defining them
- * so they can be defined in the application's startup assembly */
+/* Override the weak exception handlers in the APP vector table. */
 #define vPortSVCHandler     SVC_Handler
 #define xPortPendSVHandler  PendSV_Handler
 #define xPortSysTickHandler SysTick_Handler

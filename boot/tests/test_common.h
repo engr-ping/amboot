@@ -1,19 +1,15 @@
 /*
- * aboot - minimal host test helpers (no external framework).
+ * amboot (auto mcu bootloader) - minimal host test helpers (no external framework).
  */
-#ifndef ABOOT_TEST_COMMON_H
-#define ABOOT_TEST_COMMON_H
+#ifndef AMBOOT_TEST_COMMON_H
+#define AMBOOT_TEST_COMMON_H
 
 #include <stdio.h>
 #include <stdint.h>
 #include <stdbool.h>
 #include <string.h>
-#include "aboot/aboot_config.h"
-#if ABOOT_IS_PBL
-#include "aboot/app_table.h"
-#else
-#include "aboot/boot_table.h"
-#endif
+#include "amboot/ambootcfg.h"
+#include "amboot/app_table.h"
 #include "hal/hal_flash.h"
 #include "hal/pal/sim/sim_board.h"
 
@@ -64,7 +60,6 @@ static inline bool test_get_app_desc(uint32_t index, test_app_desc_t *out)
 {
     bool ok = false;
 
-#if ABOOT_IS_PBL
     {
         const AppDescriptor_t *desc = app_table_get(index);
 
@@ -76,19 +71,6 @@ static inline bool test_get_app_desc(uint32_t index, test_app_desc_t *out)
             ok = true;
         }
     }
-#else
-    {
-        const BootTableEntry_t *desc = boot_table_get(index);
-
-        if ((desc != 0) && (out != 0)) {
-            out->base_addr = desc->base_addr;
-            out->size = desc->size;
-            out->valid_magic = desc->valid_magic;
-            out->enabled = desc->enabled;
-            ok = true;
-        }
-    }
-#endif
     return ok;
 }
 
@@ -155,4 +137,4 @@ static inline bool test_app_vector_valid(uint32_t index)
     return ok;
 }
 
-#endif /* ABOOT_TEST_COMMON_H */
+#endif /* AMBOOT_TEST_COMMON_H */

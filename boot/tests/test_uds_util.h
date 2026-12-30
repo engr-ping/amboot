@@ -1,18 +1,18 @@
 /*
- * aboot - host-side UDS tester helpers over simulated classic CAN.
+ * amboot (auto mcu bootloader) - host-side UDS tester helpers over simulated classic CAN.
  *
  * This file is header-only and used by the PBL and SBL UDS test binaries.
  */
-#ifndef ABOOT_TEST_UDS_UTIL_H
-#define ABOOT_TEST_UDS_UTIL_H
+#ifndef AMBOOT_TEST_UDS_UTIL_H
+#define AMBOOT_TEST_UDS_UTIL_H
 
 #include "test_common.h"
-#include "protocol/uds_server.h"
+#include "pbl/protocol/uds_server.h"
 #include "hal/hal_comm.h"
 #include "hal/hal_time.h"
 
-#define UDS_TEST_REQ_ID       ABOOT_CAN_REQUEST_ID
-#define UDS_TEST_RESP_ID      ABOOT_CAN_RESPONSE_ID
+#define UDS_TEST_REQ_ID       AMBOOT_CAN_REQUEST_ID
+#define UDS_TEST_RESP_ID      AMBOOT_CAN_RESPONSE_ID
 #define UDS_TEST_MAX_MESSAGE  1024U
 
 typedef struct {
@@ -60,7 +60,6 @@ static int uds_test_send_request(const uint8_t *req, uint32_t len)
         uint8_t frame[8];
         uint32_t i;
         uint32_t offset = 6U;
-        uint32_t total_cf = 0U;
         uint8_t sn = 1U;
         uint32_t polls;
         bool got_fc = false;
@@ -90,7 +89,7 @@ static int uds_test_send_request(const uint8_t *req, uint32_t len)
             return -1;
         }
 
-        /* Queue all consecutive frames and poll one per frame. */
+        /* A full 1026-byte request is larger than the simulated CAN queue. */
         while (offset < len) {
             uint32_t chunk = len - offset;
             uint8_t cf[8];
@@ -107,10 +106,6 @@ static int uds_test_send_request(const uint8_t *req, uint32_t len)
             sim_can_inject(UDS_TEST_REQ_ID, cf, 1U + chunk, false);
             offset += chunk;
             sn = (uint8_t)((sn + 1U) & 0x0FU);
-            total_cf++;
-        }
-
-        for (polls = 0U; polls < total_cf; polls++) {
             uds_server_poll();
         }
     }
@@ -246,37 +241,30 @@ static int uds_test_expect_nrc(const uint8_t *req,
 
 static int uds_test_unlock(void)
 {
-    uint8_t seed_req[2] = { 0x27U, 0x01U };
-    uint8_t key_req[6] = { 0x27U, 0x02U, 0U, 0U, 0U, 0U };
+    uint8_t seed_req[2] = { 0x27U, 0x07U };
+    uint8_t key_req[18] = { 0x27U, 0x08U };
     uds_test_message_t resp;
-    uint32_t seed;
-    uint32_t key;
+    uint32_t i;
 
     if (uds_test_transact(seed_req, sizeof(seed_req), &resp) != 0) {
         return -1;
     }
-    if ((resp.len != 6U) || (resp.data[0] != 0x67U) ||
-        (resp.data[1] != 0x01U)) {
+    if ((resp.len != 18U) || (resp.data[0] != 0x67U) ||
+        (resp.data[1] != 0x07U)) {
         return -1;
     }
-    seed = ((uint32_t)resp.data[2] << 24U) |
-           ((uint32_t)resp.data[3] << 16U) |
-           ((uint32_t)resp.data[4] << 8U) |
-           (uint32_t)resp.data[5];
-    if (seed != ABOOT_SECURITY_SEED) {
-        return -1;
+    for (i = 0U; i < 16U; i++) {
+        key_req[2U + i] = resp.data[2U + i] ^ ((i % 4U < 2U) ? 0xA5U : 0x5AU);
     }
-    key = seed ^ ABOOT_SECURITY_KEY_MASK;
-    test_put_be32(&key_req[2], key);
 
     if (uds_test_transact(key_req, sizeof(key_req), &resp) != 0) {
         return -1;
     }
     if ((resp.len != 2U) || (resp.data[0] != 0x67U) ||
-        (resp.data[1] != 0x02U)) {
+        (resp.data[1] != 0x08U)) {
         return -1;
     }
     return 0;
 }
 
-#endif /* ABOOT_TEST_UDS_UTIL_H */
+#endif /* AMBOOT_TEST_UDS_UTIL_H */

@@ -5,8 +5,8 @@
  *  Tests individual UDS service handlers and state transitions.
  *
  *  Compile (host simulation, from app/): link all app UDS/CAN/VHAL/OSAL
- *  sources plus aboot boot_manager.c, aboot_app.c and the sim HAL, with
- *  -DABOOT_PLATFORM_SIM and -I../boot/include -I../boot; append -lpthread.
+ *  sources plus amboot (auto mcu bootloader) boot_manager.c, amboot_app.c and the sim HAL, with
+ *  -DAMBOOT_PLATFORM_SIM and -I../boot/include -I../boot; append -lpthread.
  ******************************************************************************/
 
 #include <stdio.h>
@@ -15,8 +15,7 @@
 #include "Platform.h"
 #include "CanIf.h"
 #include "Uds.h"
-#include "aboot/aboot_config.h"
-#include "aboot/boot_manager.h"
+#include "amboot/boot_manager.h"
 #include "hal/pal/sim/sim_board.h"
 
 /*============================================================
@@ -52,7 +51,7 @@ static void control_hook(uint32_t pc, bool reset)
 static void MakeCanFrame(Can_MessageType *msg, const uint8_t *data, uint8_t len)
 {
     memset(msg, 0, sizeof(*msg));
-    msg->id         = 0x732u;  /* not used in direct dispatch */
+    msg->id         = UDS_RX_CAN_ID_PHYS;
     msg->isExtended = FALSE;
     msg->isCanFd    = FALSE;
     msg->dlc        = len;
@@ -203,7 +202,7 @@ int main(void)
         TEST_ASSERT(Uds_ResetRequested == TRUE,
                     "Hard reset sets Uds_ResetRequested = TRUE");
         TEST_ASSERT(boot_mgr_get_upgrade_request(&value) &&
-                    value == ABOOT_BOOT_REQ_UPGRADE,
+                    value == AMBOOT_BOOT_REQ_UPGRADE,
                     "Hard reset sets BootManager upgrade request");
 
         s_reset_hit = false;
@@ -215,7 +214,7 @@ int main(void)
 
 #if UDS_RESET_RESPONSE_IN_BOOT
         TEST_ASSERT(boot_mgr_get_reset_response(&value) &&
-                    value == ABOOT_BOOT_RESET_RSP_HARD,
+                    value == AMBOOT_BOOT_RESET_RSP_HARD,
                     "Hard reset defers 0x51 0x01 to boot");
         TEST_ASSERT(s_reset_hit && !s_returned_without_reset,
                     "Deferred reset performed in boot-response mode");
@@ -223,7 +222,7 @@ int main(void)
                     "Reset-request flag cleared after reset");
 #else
         TEST_ASSERT(boot_mgr_get_reset_response(&value) &&
-                    value == ABOOT_BOOT_RESET_RSP_NONE,
+                    value == AMBOOT_BOOT_RESET_RSP_NONE,
                     "App-owned response stores no pending boot response");
         TEST_ASSERT(!s_reset_hit && s_returned_without_reset,
                     "App response stays pending without transport");
@@ -249,24 +248,24 @@ int main(void)
         TEST_ASSERT(Uds_ResetRequested == TRUE,
                     "Soft reset sets Uds_ResetRequested = TRUE");
         TEST_ASSERT(boot_mgr_get_upgrade_request(&value) &&
-                    value == ABOOT_BOOT_REQ_UPGRADE,
+                    value == AMBOOT_BOOT_REQ_UPGRADE,
                     "Soft reset sets BootManager upgrade request");
         TEST_ASSERT(boot_mgr_get_reset_response(&value),
                     "Soft reset response field readable");
 #if UDS_RESET_RESPONSE_IN_BOOT
-        TEST_ASSERT(value == ABOOT_BOOT_RESET_RSP_SOFT,
+        TEST_ASSERT(value == AMBOOT_BOOT_RESET_RSP_SOFT,
                     "Soft reset defers 0x51 0x03 to boot");
 #else
-        TEST_ASSERT(value == ABOOT_BOOT_RESET_RSP_NONE,
+        TEST_ASSERT(value == AMBOOT_BOOT_RESET_RSP_NONE,
                     "App-owned soft reset stores no pending boot response");
 #endif
     }
     printf("\n");
 
     /*------------------------------------------------------
-     *  Test 10c: Unsupported reset sub-function 0x02 -> NRC 0x12
+     *  Test 10c: Key-off/on reset requires a programming session
      *------------------------------------------------------*/
-    printf("Test 10c: Unsupported reset sub-function (0x11 0x02)\n");
+    printf("Test 10c: Programming reset (0x11 0x02)\n");
     {
         uint8_t req[] = { 0x11, 0x02 };
         uint32_t value = 0U;
@@ -277,10 +276,21 @@ int main(void)
         Uds_RxIndication(&msg);
 
         TEST_ASSERT(Uds_ResetRequested == FALSE,
-                    "Unsupported reset does not request reset");
+                    "Out-of-sequence reset does not request reset");
         TEST_ASSERT(boot_mgr_get_upgrade_request(&value) &&
-                    value == ABOOT_BOOT_REQ_NONE,
-                    "Unsupported reset leaves boot request untouched");
+                    value == AMBOOT_BOOT_REQ_NONE,
+                    "Out-of-sequence reset leaves boot request untouched");
+        req[0] = 0x10u;
+        MakeCanFrame(&msg, req, sizeof(req));
+        Uds_RxIndication(&msg);
+        TEST_ASSERT(!Uds_ResetRequested, "Session control alone does not reset");
+        req[0] = 0x11u;
+        MakeCanFrame(&msg, req, sizeof(req));
+        Uds_RxIndication(&msg);
+        TEST_ASSERT(Uds_ResetRequested && boot_mgr_get_upgrade_request(&value) &&
+                    value == AMBOOT_BOOT_REQ_UPGRADE, "Programming reset requests upgrade");
+        TEST_ASSERT(boot_mgr_get_reset_response(&value) &&
+                    value == AMBOOT_BOOT_RESET_RSP_KEY_OFF_ON, "PBL will send 51 02");
     }
     printf("\n");
 
@@ -300,10 +310,10 @@ int main(void)
         TEST_ASSERT(Uds_ResetRequested == TRUE,
                     "Suppressed reset still requests reset");
         TEST_ASSERT(boot_mgr_get_upgrade_request(&value) &&
-                    value == ABOOT_BOOT_REQ_UPGRADE,
+                    value == AMBOOT_BOOT_REQ_UPGRADE,
                     "Suppressed reset sets BootManager upgrade request");
         TEST_ASSERT(boot_mgr_get_reset_response(&value) &&
-                    value == ABOOT_BOOT_RESET_RSP_NONE,
+                    value == AMBOOT_BOOT_RESET_RSP_NONE,
                     "Suppressed reset stores no pending boot response");
 
         s_reset_hit = false;

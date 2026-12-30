@@ -2,7 +2,9 @@
 
 用于诊断上位机（CANoe / CANalyzer / CANape / 自研上位机等）解析 UDS `0x27` 服务的 Seed/Key，并导出汽车行业标准的 Seed & Key DLL 接口。
 
-算法与 bootloader 完全一致（`boot/protocol/uds_server.c`、`boot/include/aboot/aboot_config.h`）：
+当前 PBL 使用 `27 07` → `67 07 <16 字节>` → `27 08 <16 字节>` → `67 08`。重新编译 DLL，使用 `GenerateKeyEx` 或 `GenerateKeyExOpt`，输入为去掉 `67 07` 的种子，输出缓冲至少 16 字节。与 PBL 共享 [uds27_programming.h](uds27_programming.h)，按字节循环异或 `A5 A5 5A 5A`，**仅供联调，禁止量产**。
+
+以下 4 字节帧工具仅供旧协议使用，不适用于当前 PBL：
 
 | 项目 | 内容 |
 |---|---|
@@ -13,15 +15,16 @@
 | Key 正响应 | `67 02` |
 | 负响应 | `7F 27 <NRC>` |
 
-当前默认占位算法与 boot 一致：`ABOOT_SECURITY_SEED = 0x12345678`，`ABOOT_SECURITY_KEY_MASK = 0xA5A55A5A`，对应 Key 为 `0xB7910C22`。若 boot 修改了安全算法或常量，请同步修改 `uds27_security.h` / `uds27_security.c` 后重新编译。
+旧协议示例：种子 `0x12345678` 对应 Key `0xB7910C22`。
 
 ## 文件
 
 - `uds27_security.h`：C/C++ 公共接口与导出声明
 - `uds27_security.c`：实现（算法、帧解析/构造、标准接口）
 - `tests/test_uds27_security.c`：主机测试
-- `uds27_security.dll`：已编译的 64 位 Windows DLL（MinGW-w64 UCRT）
-- `libuds27_security.dll.a`：MinGW 导入库
+- `uds27_security.dll`：已编译的 **32 位** Windows DLL（i686 MinGW-w64 UCRT，cdecl）
+- `libuds27_security.dll.a`：32 位 MinGW 导入库
+- `x64/`：此前的 64 位 DLL 与导入库（备份，仅 64 位上位机使用）
 
 ## 行业标准接口
 
@@ -147,19 +150,27 @@ rc = dll.GenerateKeyEx(seed, 4, 1, b"", key, 4, ctypes.byref(key_len))
 ## 构建与测试
 
 ```bash
-cd aboot
+cd boot
 cmake -S security -B security/build
 cmake --build security/build
 ctest --test-dir security/build --output-on-failure
 ```
 
-直接使用 MinGW-w64 编译：
+直接使用 MinGW-w64 编译（**32 位**，需要 i686 工具链，例如 winlibs 的 `i686-w64-mingw32-gcc`）：
 
 ```bash
-gcc -shared -O2 -Wall -Wextra -Werror -DUDS27_SECURITY_EXPORTS \
-    -Isecurity security/uds27_security.c \
-    -o security/uds27_security.dll \
-    -Wl,--out-implib,security/libuds27_security.dll.a
+i686-w64-mingw32-gcc -shared -O2 -Wall -Wextra -Werror -DUDS27_SECURITY_EXPORTS     -Isecurity security/uds27_security.c     -o security/uds27_security.dll     -Wl,--out-implib,security/libuds27_security.dll.a
 ```
+
+32 位测试程序（与 DLL 放在同一目录运行）：
+
+```bash
+i686-w64-mingw32-gcc -O2 -Wall -Wextra -Werror -Isecurity     security/tests/test_uds27_security.c -o test_uds27_security32.exe     security/libuds27_security.dll.a
+```
+
+64 位版本可用 `x86_64-w64-mingw32-gcc` 按同样命令编译（输出到 `x64/`）。
+
+> 位数必须与上位机一致：32 位 DLL 只能被 32 位进程加载。使用 Python ctypes 时需要 32 位 Python 解释器（`struct.calcsize("P") == 4`），否则 `WinDLL` 加载失败。
+
 
 > 注意：该算法为与 boot 占位实现一致的 XOR 算法，仅用于项目联调；量产前应与 boot 同步替换为项目正式 Seed/Key 算法。当前 boot 的 `0x27` 服务仅实现 Level 1（`0x01`/`0x02`）；若 boot 后续增加 Level 2~4，DLL 接口已按相同算法预留支持。

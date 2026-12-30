@@ -1,46 +1,67 @@
 #include <stdint.h>
-#include "aboot/aboot_app.h"
+#include "amboot/amboot_app.h"
+#include "hal/hal_clock.h"
+#include "hal/hal_comm.h"
+#include "hal/hal_pinmux.h"
+#include "hal/hal_wdog.h"
+#include "S32K144_GPIO.h"
+#include "S32K144_PORT.h"
+#include "S32K144_PCC.h"
+#include "App_Main.h"
+#include "FreeRTOS.h"
+#include "task.h"
+#include "Uds.h"
 
 /* FRDM-S32K144 RGB LED: Red=PTD15, Green=PTD16, Blue=PTB0 (all active low)
  * App uses GREEN (PTD16) fast blink to distinguish from bootloader RED */
-#define PCC_PORTD        (*(volatile uint32_t*)0x40065030UL)
-#define PCC_CGC          (1UL << 31UL)
-#define PORTD_PCR16      (*(volatile uint32_t*)0x4004C040UL)
-#define PTD_PSOR         (*(volatile uint32_t*)0x4004C004UL)
-#define PTD_PCOR         (*(volatile uint32_t*)0x4004C008UL)
-#define PTD_PDDR         (*(volatile uint32_t*)0x4004C014UL)
 #define LED_PIN          (1u << 16u)
 
 static void led_init(void)
 {
-    PCC_PORTD |= PCC_CGC;
-    PORTD_PCR16 = 0x00000100u;            /* ALT1 = GPIO */
-    PTD_PDDR |= LED_PIN;                  /* Output */
-    PTD_PSOR  = LED_PIN;                  /* Start OFF */
+    IP_PCC->PCCn[PCC_PORTD_INDEX] |= PCC_PCCn_CGC_MASK;
+    IP_PORTD->PCR[16] = PORT_PCR_MUX(1U);
+    IP_PTD->PDDR |= LED_PIN;
+    IP_PTD->PSOR = LED_PIN;
 }
 
-static void delay_ms(uint32_t ms)
+static void diag_task(void *arg)
 {
-    for (volatile uint32_t i = 0u; i < ms * 800u; i++) {
-        __asm__("nop");
+    const TickType_t start = xTaskGetTickCount();
+    bool confirmed = false;
+    (void)arg;
+
+    Uds_Init();
+    for (;;) {
+        hal_wdog_feed();
+        Uds_MainFunction();
+        if (!confirmed && (xTaskGetTickCount() - start >= pdMS_TO_TICKS(1000U))) {
+            amboot_app_boot_confirm();
+            confirmed = true;
+        }
+        vTaskDelay(pdMS_TO_TICKS(1U));
     }
 }
 
-/* Application main entry — called from main() in Platform.c */
-void App_Main(void)
+static void led_task(void *arg)
 {
+    TickType_t last_toggle = xTaskGetTickCount();
+    (void)arg;
+    for (;;) {
+        (void)xTaskDelayUntil(&last_toggle, pdMS_TO_TICKS(2000U));
+        IP_PTD->PTOR = LED_PIN;
+    }
+}
+
+bool App_Main(void)
+{
+    hal_wdog_init();
+    hal_clock_init();
+    hal_pinmux_init();
     led_init();
-
-    /* aboot contract: survive the ~1 s startup window, then confirm the boot
-     * once so attempt_count is cleared.  In a production RTOS application
-     * move this into a 1 s one-shot task/timer after all critical init. */
-    delay_ms(1000u);
-    aboot_app_boot_confirm();
-
-    while (1) {
-        PTD_PCOR = LED_PIN;               /* ON */
-        delay_ms(100u);
-        PTD_PSOR = LED_PIN;               /* OFF */
-        delay_ms(100u);
+    if (hal_comm_init() != 0) {
+        return false;
     }
+
+    return (xTaskCreate(diag_task, "Diag", 512U, NULL, tskIDLE_PRIORITY + 2U, NULL) == pdPASS) &&
+           (xTaskCreate(led_task, "LED", 256U, NULL, tskIDLE_PRIORITY + 1U, NULL) == pdPASS);
 }

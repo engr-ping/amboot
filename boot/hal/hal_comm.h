@@ -1,5 +1,5 @@
 /*
- * aboot HAL - diagnostic transport.
+ * amboot (auto mcu bootloader) HAL - diagnostic transport.
  *
  * The CAN transport exposes frames rather than a byte stream because ISO-TP
  * needs the CAN identifier and DLC.  A UART port can implement the same

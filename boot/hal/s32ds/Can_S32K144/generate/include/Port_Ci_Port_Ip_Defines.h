@@ -1,5 +1,5 @@
 /*
- * aboot - Port_Ci_Port_Ip feature and build switches for S32K144.
+ * amboot (auto mcu bootloader) - Port_Ci_Port_Ip feature and build switches for S32K144.
  *
  * Mirrors the RTD wizard output for S32K144 (Port_Ci_Port_Ip_Defines.h).
  */

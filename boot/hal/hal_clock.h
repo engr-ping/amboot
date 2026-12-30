@@ -1,5 +1,5 @@
 /*
- * aboot HAL - clock tree.  Called only from the flash-mode entry point.
+ * amboot (auto mcu bootloader) HAL - clock tree.  Called only from the flash-mode entry point.
  */
 #ifndef HAL_CLOCK_H
 #define HAL_CLOCK_H

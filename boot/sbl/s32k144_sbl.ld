@@ -1,5 +1,5 @@
 /*
- * aboot - S32K144 SBL (Secondary Boot Loader) linker script.
+ * amboot (auto mcu bootloader) - S32K144 SBL (Secondary Boot Loader) linker script.
  *
  * The SBL is a flash driver package loaded into SRAM_L by the PBL and called
  * through the function table at the image start (architecture §9).  It has no
@@ -30,11 +30,13 @@ SECTIONS
     {
         KEEP(*(.sbl_api))
     } > SBL
+    ASSERT(SIZEOF(.sbl_api) == 48, "SBL v2 API layout mismatch")
 
     .text :
     {
         *(.text)
         *(.text.*)
+        *(.mcal_text*)
         *(.gnu.linkonce.t.*)
         KEEP(*(.init))
         KEEP(*(.fini))
@@ -45,6 +47,8 @@ SECTIONS
     {
         *(.rodata)
         *(.rodata.*)
+        *(.mcal_const*)
+        *(.mcal_config*)
         *(.gnu.linkonce.r.*)
         . = ALIGN(4);
     } > SBL
@@ -56,7 +60,7 @@ SECTIONS
         _sdata = .;
         *(.data)
         *(.data.*)
-        *(.mcal_data.*)
+        *(.mcal_data*)
         *(.gnu.linkonce.d.*)
         . = ALIGN(4);
         _edata = .;
@@ -71,8 +75,7 @@ SECTIONS
         _sbss = .;
         *(.bss)
         *(.bss.*)
-        *(.mcal_bss.*)
-        *(.mcal_bss_no_cacheable.*)
+        *(.mcal_bss*)
         *(COMMON)
         . = ALIGN(4);
         _ebss = .;

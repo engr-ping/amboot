@@ -1,5 +1,5 @@
 /*
- * aboot - identifier + payload-buffer CAN interface tests (hal_comm_send_raw /
+ * amboot (auto mcu bootloader) - identifier + payload-buffer CAN interface tests (hal_comm_send_raw /
  * hal_comm_recv_raw). Runs on the host simulation PAL.
  */
 #include "test_common.h"

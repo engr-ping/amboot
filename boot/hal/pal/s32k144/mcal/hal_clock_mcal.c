@@ -1,5 +1,5 @@
 /*
- * aboot PAL - S32K144 clock tree through the AUTOSAR MCAL Mcu driver
+ * amboot (auto mcu bootloader) PAL - S32K144 clock tree through the AUTOSAR MCAL Mcu driver
  * (RTD 3.0.0).
  *
  * Called only from the PBL flash-mode entry point.  The clock setting and
@@ -9,18 +9,18 @@
  */
 #include <stdbool.h>
 #include "hal/hal_clock.h"
-#include "aboot/aboot_config.h"
+#include "amboot/ambootcfg.h"
 #include "Mcu.h"
 
 /* Bounded wait for the System PLL lock. */
-#define ABOOT_MCAL_PLL_LOCK_LOOPS        1000000UL
+#define AMBOOT_MCAL_PLL_LOCK_LOOPS        1000000UL
 
 #if (MCU_NO_PLL == STD_OFF)
 static bool mcal_wait_pll_locked(void)
 {
     uint32_t loops = 0U;
 
-    while (loops < ABOOT_MCAL_PLL_LOCK_LOOPS) {
+    while (loops < AMBOOT_MCAL_PLL_LOCK_LOOPS) {
         if (Mcu_GetPllStatus() == MCU_PLL_LOCKED) {
             return true;
         }
@@ -52,10 +52,10 @@ void hal_clock_init(void)
 
 uint32_t hal_clock_get_cpu_hz(void)
 {
-    return ABOOT_CPU_CLOCK_HZ;
+    return AMBOOT_CPU_CLOCK_HZ;
 }
 
 uint32_t hal_clock_get_bus_hz(void)
 {
-    return ABOOT_BUS_CLOCK_HZ;
+    return AMBOOT_BUS_CLOCK_HZ;
 }

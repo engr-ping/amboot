@@ -6,8 +6,8 @@
  *               → CanIf_Transmit() → VHAL TX ring → verification
  *
  *  Compile (host simulation, from app/): link all app UDS/CAN/VHAL/OSAL
- *  sources plus aboot boot_manager.c, aboot_app.c and the sim HAL, with
- *  -DABOOT_PLATFORM_SIM and -I../boot/include -I../boot; append -lpthread.
+ *  sources plus amboot (auto mcu bootloader) boot_manager.c, amboot_app.c and the sim HAL, with
+ *  -DAMBOOT_PLATFORM_SIM and -I../boot/include -I../boot; append -lpthread.
  ******************************************************************************/
 
 #include <stdio.h>
@@ -19,8 +19,7 @@
 #include "CanIf.h"
 #include "Com.h"
 #include "Uds.h"
-#include "aboot/aboot_config.h"
-#include "aboot/boot_manager.h"
+#include "amboot/boot_manager.h"
 #include "hal/pal/sim/sim_board.h"
 
 /*============================================================
@@ -65,7 +64,7 @@ static void Test_TxCallback(uint8_t channel, uint16_t txPduId)
 static void MakeUdsFrame(Can_MessageType *msg, uint8_t *data, uint8_t len)
 {
     memset(msg, 0, sizeof(*msg));
-    msg->id         = CANIF_RX_ID_UDS_PHYS;   /* 0x732 */
+    msg->id         = CANIF_RX_ID_UDS_PHYS;
     msg->isExtended = FALSE;
     msg->isCanFd    = FALSE;
     msg->dlc        = len;
@@ -188,10 +187,10 @@ int main(void)
         TEST_ASSERT(Uds_BootJump_GetFlag() == 0xAAu,
                     "Boot jump flag set to 0xAA after JumpToBoot");
         TEST_ASSERT(boot_mgr_get_upgrade_request(&value) &&
-                    value == ABOOT_BOOT_REQ_UPGRADE,
+                    value == AMBOOT_BOOT_REQ_UPGRADE,
                     "JumpToBoot sets BootManager upgrade request");
         TEST_ASSERT(boot_mgr_get_reset_response(&value) &&
-                    value == ABOOT_BOOT_RESET_RSP_NONE,
+                    value == AMBOOT_BOOT_RESET_RSP_NONE,
                     "JumpToBoot stores no pending 0x51 response");
 
         s_reset_hit = false;
@@ -287,15 +286,15 @@ int main(void)
         TEST_ASSERT(Uds_ResetRequested == TRUE,
                     "Reset-request flag set by ECUReset handler");
         TEST_ASSERT(boot_mgr_get_upgrade_request(&value) &&
-                    value == ABOOT_BOOT_REQ_UPGRADE,
+                    value == AMBOOT_BOOT_REQ_UPGRADE,
                     "ECUReset sets BootManager upgrade request");
         TEST_ASSERT(boot_mgr_get_reset_response(&value),
                     "ECUReset response field readable");
 #if UDS_RESET_RESPONSE_IN_BOOT
-        TEST_ASSERT(value == ABOOT_BOOT_RESET_RSP_HARD,
+        TEST_ASSERT(value == AMBOOT_BOOT_RESET_RSP_HARD,
                     "ECUReset defers 0x51 0x01 to boot by default");
 #else
-        TEST_ASSERT(value == ABOOT_BOOT_RESET_RSP_NONE,
+        TEST_ASSERT(value == AMBOOT_BOOT_RESET_RSP_NONE,
                     "App-owned 0x51 stores no pending boot response");
 #endif
 

@@ -1,27 +1,27 @@
 /*
- * aboot - SBL boot table data and lookup (SBL-only).
+ * amboot (auto mcu bootloader) - SBL boot table data and lookup (SBL-only).
  *
  * The entries below are the flash segments the SBL can erase/program.  This
  * table is deliberately independent of the PBL application descriptor table:
  * the PBL does not link this file, does not parse these entries, and does
  * not need to be modified when the SBL flashing layout changes.
  */
-#include "aboot/boot_table.h"
-#include "aboot/aboot_config.h"
+#include "amboot/boot_table.h"
+#include "amboot/ambootcfg.h"
 #include "hal/hal_flash.h"
 
 static const BootTable_t s_boot_table = {
-    ABOOT_BOOT_TABLE_MAGIC,
-    ABOOT_BOOT_TABLE_VERSION,
-    3U,
+    AMBOOT_BOOT_TABLE_MAGIC,
+    AMBOOT_BOOT_TABLE_VERSION,
+    AMBOOT_APP_COUNT,
     0U,
     {
         /* APP0: highest priority */
-        { 0x0000C000UL, 0x00028000UL, ABOOT_APP_VALID_MAGIC, 1U },
+        { AMBOOT_APP0_BASE, AMBOOT_APP0_SIZE, AMBOOT_APP_VALID_MAGIC, AMBOOT_APP0_ENABLED },
         /* APP1 */
-        { 0x00034000UL, 0x00028000UL, ABOOT_APP_VALID_MAGIC, 1U },
+        { AMBOOT_APP1_BASE, AMBOOT_APP1_SIZE, AMBOOT_APP_VALID_MAGIC, AMBOOT_APP1_ENABLED },
         /* APP2 */
-        { 0x0005C000UL, 0x00023000UL, ABOOT_APP_VALID_MAGIC, 1U },
+        { AMBOOT_APP2_BASE, AMBOOT_APP2_SIZE, AMBOOT_APP_VALID_MAGIC, AMBOOT_APP2_ENABLED },
         { 0U, 0U, 0U, 0U },
         { 0U, 0U, 0U, 0U },
         { 0U, 0U, 0U, 0U },
@@ -33,18 +33,18 @@ static const BootTable_t s_boot_table = {
 static bool boot_table_header_valid(const BootTable_t *table)
 {
     return ((table != 0) &&
-            (table->magic == ABOOT_BOOT_TABLE_MAGIC) &&
-            (table->version == ABOOT_BOOT_TABLE_VERSION) &&
+            (table->magic == AMBOOT_BOOT_TABLE_MAGIC) &&
+            (table->version == AMBOOT_BOOT_TABLE_VERSION) &&
             (table->entry_count > 0U) &&
-            (table->entry_count <= ABOOT_BOOT_TABLE_MAX_ENTRIES));
+            (table->entry_count <= AMBOOT_BOOT_TABLE_MAX_ENTRIES));
 }
 
 static bool boot_table_entry_range_valid(const BootTableEntry_t *entry,
                                          const hal_flash_info_t *info)
 {
-    const uint32_t persist_start = ABOOT_PERSIST_ADDR;
-    const uint32_t persist_end = ABOOT_PERSIST_ADDR + ABOOT_PERSIST_SIZE;
-    const uint32_t pbl_end = ABOOT_PBL_BASE + ABOOT_PBL_SIZE;
+    const uint32_t reserved_start = AMBOOT_FINGERPRINT_ADDR;
+    const uint32_t persist_end = AMBOOT_PERSIST_ADDR + AMBOOT_PERSIST_SIZE;
+    const uint32_t pbl_end = AMBOOT_PBL_BASE + AMBOOT_PBL_SIZE;
     const uint32_t flash_end = info->base + info->size;
     uint32_t entry_end;
     bool ok = false;
@@ -53,7 +53,7 @@ static bool boot_table_entry_range_valid(const BootTableEntry_t *entry,
         if ((entry->size == 0U) ||
             ((entry->base_addr % info->sector_size) != 0U) ||
             ((entry->size % info->sector_size) != 0U) ||
-            (entry->valid_magic != ABOOT_APP_VALID_MAGIC)) {
+            (entry->valid_magic != AMBOOT_APP_VALID_MAGIC)) {
             return false;
         }
         if ((entry->base_addr < info->base) ||
@@ -66,7 +66,7 @@ static bool boot_table_entry_range_valid(const BootTableEntry_t *entry,
         }
         entry_end = entry->base_addr + entry->size;
         if ((entry->base_addr < persist_end) &&
-            (entry_end > persist_start)) {
+            (entry_end > reserved_start)) {
             return false;
         }
         ok = true;

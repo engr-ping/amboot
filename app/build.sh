@@ -5,16 +5,30 @@
 #  Usage:
 #    ./build.sh
 #
-#  Prerequisites:
-#    1. ARM GCC toolchain:  sudo apt install gcc-arm-none-eabi
-#    2. CMake >= 3.28
-#    FreeRTOS source is included in the project under freertos/
+#  ARM_GCC_DIR and NINJA may be set to override the Windows/Git Bash defaults.
+#  BUILD_DIR may be set to use a separate CMake build directory.
 #---------------------------------------------------------------
 set -euo pipefail
 
 # ---- Configuration ----
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BUILD_DIR="${SCRIPT_DIR}/build"
+BUILD_DIR="${BUILD_DIR:-${SCRIPT_DIR}/build}"
+ARM_GCC_DIR="${ARM_GCC_DIR:-C:/Applications/App111-NXP/S32DS.3.6.6/S32DS/build_tools/gcc_v10.2/gcc-10.2-arm32-eabi/bin}"
+NINJA="${NINJA:-C:/Applications/App107-mingw64/mingw64/bin/ninja.exe}"
+NINJA_BIN_DIR="$(dirname "$NINJA")"
+CMAKE_SCRIPT_DIR="${SCRIPT_DIR}"
+CMAKE_BUILD_DIR="${BUILD_DIR}"
+CMAKE_NINJA="${NINJA}"
+if command -v cygpath &>/dev/null; then
+    ARM_GCC_DIR="$(cygpath -u "$ARM_GCC_DIR")"
+    NINJA_BIN_DIR="$(cygpath -u "$NINJA_BIN_DIR")"
+    BUILD_DIR="$(cygpath -u "$BUILD_DIR")"
+    CMAKE_SCRIPT_DIR="$(cygpath -m "$SCRIPT_DIR")"
+    CMAKE_BUILD_DIR="$(cygpath -m "$BUILD_DIR")"
+    CMAKE_NINJA="$(cygpath -m "$NINJA")"
+fi
+export PATH="${NINJA_BIN_DIR}:${ARM_GCC_DIR}:${PATH}"
+
 echo "============================================"
 echo "  CanUdsPlatform — S32K144 Build"
 echo "============================================"
@@ -24,45 +38,50 @@ echo ""
 # ---- Validate toolchain ----
 if ! command -v arm-none-eabi-gcc &>/dev/null; then
     echo "ERROR: arm-none-eabi-gcc not found."
-    echo "Install with: sudo apt install gcc-arm-none-eabi"
+    echo "Set ARM_GCC_DIR to the directory containing the ARM GCC toolchain."
     exit 1
 fi
 echo "  Toolchain: $(arm-none-eabi-gcc --version | head -1)"
 echo ""
 
-# ---- Check aboot integration sources ----
-ABOOT_DIR="${SCRIPT_DIR}/../aboot"
-if [ ! -f "${ABOOT_DIR}/core/boot_manager.c" ]; then
-    echo "ERROR: aboot sources not found at ${ABOOT_DIR}"
-    echo "Keep app/ and aboot/ as sibling directories."
+# ---- Check amboot (auto mcu bootloader) integration sources ----
+AMBOOT_DIR="${SCRIPT_DIR}/../boot"
+AMBOOT_COMMON_DIR="${SCRIPT_DIR}/../common"
+if [ ! -f "${AMBOOT_COMMON_DIR}/core/boot_manager.c" ]; then
+    echo "ERROR: amboot sources not found at ${AMBOOT_COMMON_DIR}"
+    echo "Keep app/, boot/ and common/ as sibling directories."
     exit 1
 fi
-echo "  aboot:      ${ABOOT_DIR}"
+echo "  amboot:      ${AMBOOT_DIR}"
+echo "  common:      ${AMBOOT_COMMON_DIR}"
 echo ""
 
 # ---- Clean + Configure ----
 rm -rf "${BUILD_DIR}"
 mkdir -p "${BUILD_DIR}"
 
-cmake \
-    -DCMAKE_TOOLCHAIN_FILE="${SCRIPT_DIR}/cmake/arm-none-eabi-s32k144.cmake" \
-    -S "${SCRIPT_DIR}" \
-    -B "${BUILD_DIR}"
+cmake -G Ninja \
+    -DCMAKE_MAKE_PROGRAM="${CMAKE_NINJA}" \
+    -DCMAKE_TOOLCHAIN_FILE="${CMAKE_SCRIPT_DIR}/cmake/arm-none-eabi-s32k144.cmake" \
+    -S "${CMAKE_SCRIPT_DIR}" \
+    -B "${CMAKE_BUILD_DIR}"
 
 # ---- Build ----
-cmake --build "${BUILD_DIR}" -- -j"$(nproc)"
+cmake --build "${CMAKE_BUILD_DIR}" --parallel
 
 echo ""
 echo "============================================"
 echo "  Build complete"
 echo "============================================"
 echo ""
-echo "  Output files (standalone APP0 image for aboot SBL):"
-ls -lh "${BUILD_DIR}/output."* 2>/dev/null || true
+echo "  JTAG (PBL + APP0 + validity phrase):"
+ls -lh "${BUILD_DIR}/JTAG/"
+echo "  PBL download (APP0 only):"
+ls -lh "${BUILD_DIR}/PBL/"
 echo ""
 
 # ---- Size report ----
 if command -v arm-none-eabi-size &>/dev/null; then
     echo "  Memory usage:"
-    arm-none-eabi-size "${BUILD_DIR}/output.elf"
+    arm-none-eabi-size "${CMAKE_BUILD_DIR}/output.elf"
 fi

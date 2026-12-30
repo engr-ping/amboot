@@ -1,5 +1,5 @@
 /*
- * aboot - simulated watchdog.
+ * amboot (auto mcu bootloader) - simulated watchdog.
  */
 #include "hal/hal_wdog.h"
 #include "sim_board.h"

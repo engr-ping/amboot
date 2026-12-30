@@ -1,5 +1,5 @@
 /*
- * aboot - simulation-wide reset.
+ * amboot (auto mcu bootloader) - simulation-wide reset.
  */
 #include "sim_board.h"
 #include "hal/hal_flash.h"

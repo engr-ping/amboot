@@ -1,8 +1,8 @@
 /*
- * aboot - CRC32 tests.
+ * amboot (auto mcu bootloader) - CRC32 tests.
  */
 #include "test_common.h"
-#include "aboot/crc32.h"
+#include "amboot/crc32.h"
 
 static int test_known_vector(void)
 {
@@ -16,7 +16,7 @@ static int test_known_vector(void)
 static int test_incremental(void)
 {
     static const uint8_t data[] = "123456789";
-    uint32_t crc = ABOOT_CRC32_INIT;
+    uint32_t crc = AMBOOT_CRC32_INIT;
 
     crc = crc32_update(crc, &data[0], 4U);
     crc = crc32_update(crc, &data[4], 5U);

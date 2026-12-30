@@ -7,10 +7,10 @@
  *  UDS configuration
  *============================================================*/
 
-/* CAN IDs (fixed; aligned with aboot default functional request/response) */
-#define UDS_RX_CAN_ID_PHYS     (0x732u)   /* Physical request */
+/* CAN IDs (fixed; aligned with amboot (auto mcu bootloader) default functional request/response) */
+#define UDS_RX_CAN_ID_PHYS     (0x682u)   /* Physical request */
 #define UDS_RX_CAN_ID_FUNC     (0x7DFu)   /* Functional request  */
-#define UDS_TX_CAN_ID          (0x7CFu)   /* Response (aboot default) */
+#define UDS_TX_CAN_ID          (0x602u)
 
 /* ECUReset (0x11) positive response location:
  *   1 = defer 0x51 <sub> to the PBL after the reset into flash mode (default)

@@ -1,5 +1,5 @@
 /*
- * aboot HAL - CRC32 (IEEE 802.3, reflected, polynomial 0xEDB88320).
+ * amboot (auto mcu bootloader) HAL - CRC32 (IEEE 802.3, reflected, polynomial 0xEDB88320).
  */
 #ifndef HAL_CRC_H
 #define HAL_CRC_H

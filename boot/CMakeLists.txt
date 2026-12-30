@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(aboot C)
+project(amboot C)
 
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -7,24 +7,24 @@ set(CMAKE_C_EXTENSIONS OFF)
 
 include(CTest)
 
-option(ABOOT_BUILD_TESTS "Build host simulation tests with the host C compiler" ON)
-option(ABOOT_BUILD_ARM "Build S32K144 PBL/SBL images with arm-none-eabi-gcc" ON)
+option(AMBOOT_BUILD_TESTS "Build host simulation tests with the host C compiler" ON)
+option(AMBOOT_BUILD_ARM "Build S32K144 PBL/SBL images with arm-none-eabi-gcc" ON)
 # TEST BUILD ONLY: skip UDS SecurityAccess in the PBL (bench testing without a
 # seed/key exchange).  Leave OFF for any image that leaves the lab.
-option(ABOOT_SKIP_SECURITY_TEST "TEST ONLY: skip the UDS security gate in the PBL" OFF)
+option(AMBOOT_SKIP_SECURITY_TEST "TEST ONLY: skip the UDS security gate in the PBL" OFF)
 # Optional cache overrides:
-#   -DABOOT_ARM_GCC=/path/to/arm-none-eabi-gcc
-#   -DABOOT_ARM_OBJCOPY=/path/to/arm-none-eabi-objcopy
+#   -DAMBOOT_ARM_GCC=/path/to/arm-none-eabi-gcc
+#   -DAMBOOT_ARM_OBJCOPY=/path/to/arm-none-eabi-objcopy
 
 # ---------------------------------------------------------------------------
 # Single source manifest (shared with the S32DS project generator)
 # ---------------------------------------------------------------------------
-file(READ "${CMAKE_CURRENT_SOURCE_DIR}/sources.json" ABOOT_MANIFEST)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/sources.json" AMBOOT_MANIFEST)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/sources.json")
 
-# aboot_json_list(<out> <key> [<key> ...]): read a JSON string array into a CMake list.
-function(aboot_json_list out_var)
-    string(JSON _arr GET "${ABOOT_MANIFEST}" ${ARGN})
+# amboot_json_list(<out> <key> [<key> ...]): read a JSON string array into a CMake list.
+function(amboot_json_list out_var)
+    string(JSON _arr GET "${AMBOOT_MANIFEST}" ${ARGN})
     string(JSON _n LENGTH "${_arr}")
     set(_out "")
     if(_n GREATER 0)
@@ -37,92 +37,110 @@ function(aboot_json_list out_var)
     set(${out_var} "${_out}" PARENT_SCOPE)
 endfunction()
 
-# aboot_json_string(<out> <key> [<key> ...]): read a JSON string value.
-function(aboot_json_string out_var)
-    string(JSON _v GET "${ABOOT_MANIFEST}" ${ARGN})
+# amboot_json_string(<out> <key> [<key> ...]): read a JSON string value.
+function(amboot_json_string out_var)
+    string(JSON _v GET "${AMBOOT_MANIFEST}" ${ARGN})
     set(${out_var} "${_v}" PARENT_SCOPE)
 endfunction()
 
-aboot_json_list(HOST_PBL_CORE host pbl_core)
-aboot_json_list(HOST_SBL_CORE host sbl_core)
-aboot_json_list(HOST_PROTO    host proto)
-aboot_json_list(HOST_SIM      host sim)
-aboot_json_list(HOST_TABLE    host table)
+amboot_json_list(HOST_PBL_CORE    host pbl_core)
+amboot_json_list(HOST_PROTO       host proto)
+amboot_json_list(HOST_SBL_CORE    host sbl_core)
+amboot_json_list(HOST_SBL_PERSIST host sbl_persist)
+amboot_json_list(HOST_APP_SHARED host app_shared)
+amboot_json_list(HOST_SIM         host sim)
 
-aboot_json_list(ARM_PBL_CORE    arm pbl_core)
-aboot_json_list(ARM_PBL_PROTO   arm pbl_proto)
-aboot_json_list(ARM_PBL_MCAL    arm pbl_mcal)
-aboot_json_list(ARM_PBL_RTD     arm pbl_rtd)
-aboot_json_list(ARM_PBL_CONFIG  arm pbl_config)
-aboot_json_list(ARM_SBL_CORE    arm sbl_core)
-aboot_json_list(ARM_SBL_MCAL    arm sbl_mcal)
-aboot_json_list(ARM_SBL_RTD     arm sbl_rtd)
-aboot_json_list(ARM_SBL_CONFIG  arm sbl_config)
-aboot_json_string(ARM_RTD_ROOT arm rtd_root)
-aboot_json_string(ARM_PBL_STARTUP arm pbl_startup)
-aboot_json_string(ARM_PBL_LD      arm pbl_ld)
-aboot_json_string(ARM_SBL_LD      arm sbl_ld)
+amboot_json_list(ARM_PBL_CORE    arm pbl_core)
+amboot_json_list(ARM_PBL_PROTO   arm pbl_proto)
+amboot_json_list(ARM_PBL_MCAL    arm pbl_mcal)
+amboot_json_list(ARM_PBL_RTD     arm pbl_rtd)
+amboot_json_list(ARM_PBL_CONFIG  arm pbl_config)
+amboot_json_list(ARM_SBL_CORE    arm sbl_core)
+amboot_json_list(ARM_SBL_MCAL    arm sbl_mcal)
+amboot_json_list(ARM_SBL_RTD     arm sbl_rtd)
+amboot_json_list(ARM_SBL_CONFIG  arm sbl_config)
+amboot_json_string(ARM_RTD_ROOT arm rtd_root)
+amboot_json_string(ARM_PBL_STARTUP arm pbl_startup)
+amboot_json_string(ARM_PBL_LD      arm pbl_ld)
+amboot_json_string(ARM_SBL_LD      arm sbl_ld)
 
-set(ABOOT_INCLUDE_DIRS
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${CMAKE_CURRENT_SOURCE_DIR}
-    ${CMAKE_CURRENT_SOURCE_DIR}/hal/pal/sim
+# Include roots.  Each image only sees the headers it needs:
+#   ../common/include  shared with the App (ambootcfg, compiler, boot_manager, amboot_app)
+#   common/include     PBL and SBL contracts (sbl_api, boot_persist, crc32)
+#   pbl/include        PBL-private headers
+#   sbl/include        SBL-private headers
+set(AMBOOT_INC_SHARED   ${CMAKE_CURRENT_SOURCE_DIR}/../common/include)
+set(AMBOOT_INC_COMMON   ${CMAKE_CURRENT_SOURCE_DIR}/common/include)
+set(AMBOOT_INC_PBL      ${CMAKE_CURRENT_SOURCE_DIR}/pbl/include)
+set(AMBOOT_INC_SBL      ${CMAKE_CURRENT_SOURCE_DIR}/sbl/include)
+set(AMBOOT_INC_ROOT     ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/hal/pal/sim)
+set(AMBOOT_INCLUDE_DIRS
+    ${AMBOOT_INC_SHARED} ${AMBOOT_INC_COMMON} ${AMBOOT_INC_PBL} ${AMBOOT_INC_SBL}
+    ${AMBOOT_INC_ROOT}
     ${CMAKE_CURRENT_SOURCE_DIR}/tests
 )
 
 # ---------------------------------------------------------------------------
 # Host simulation tests (default: host gcc/cc + CTest)
 # ---------------------------------------------------------------------------
-if(ABOOT_BUILD_TESTS)
+if(AMBOOT_BUILD_TESTS)
     enable_testing()
 
-    add_library(aboot_host_pbl STATIC
-        ${HOST_PBL_CORE} ${HOST_PROTO} ${HOST_SIM} ${HOST_TABLE}
+    add_library(amboot_host_pbl STATIC
+        ${HOST_PBL_CORE} ${HOST_PROTO} ${HOST_APP_SHARED} ${HOST_SIM}
     )
-    target_include_directories(aboot_host_pbl PUBLIC ${ABOOT_INCLUDE_DIRS})
-    target_compile_definitions(aboot_host_pbl PUBLIC ABOOT_PLATFORM_SIM)
-    target_compile_options(aboot_host_pbl PRIVATE -Wall -Wextra -Werror)
+    target_include_directories(amboot_host_pbl PUBLIC
+        ${AMBOOT_INC_SHARED} ${AMBOOT_INC_COMMON} ${AMBOOT_INC_PBL} ${AMBOOT_INC_ROOT})
+    target_compile_definitions(amboot_host_pbl PUBLIC AMBOOT_PLATFORM_SIM)
+    target_compile_options(amboot_host_pbl PRIVATE -Wall -Wextra -Werror)
 
-    add_library(aboot_host_sbl STATIC
-        ${HOST_SBL_CORE} ${HOST_PROTO} ${HOST_SIM} ${HOST_TABLE}
+    add_library(amboot_host_sbl STATIC
+        ${HOST_SBL_CORE} ${HOST_SIM}
     )
-    target_include_directories(aboot_host_sbl PUBLIC ${ABOOT_INCLUDE_DIRS})
-    target_compile_definitions(aboot_host_sbl PUBLIC
-        ABOOT_PLATFORM_SIM
-        ABOOT_TARGET_SBL
-    )
-    target_compile_options(aboot_host_sbl PRIVATE -Wall -Wextra -Werror)
+    target_include_directories(amboot_host_sbl PUBLIC
+        ${AMBOOT_INC_SHARED} ${AMBOOT_INC_COMMON} ${AMBOOT_INC_SBL} ${AMBOOT_INC_ROOT})
+    target_compile_definitions(amboot_host_sbl PUBLIC AMBOOT_PLATFORM_SIM)
+    target_compile_options(amboot_host_sbl PRIVATE -Wall -Wextra -Werror)
+    target_link_libraries(amboot_host_pbl PRIVATE amboot_host_sbl)
 
-    add_library(aboot_host_persist STATIC
-        ${HOST_PBL_CORE} ${HOST_PROTO} ${HOST_SIM} ${HOST_TABLE}
+    add_library(amboot_host_persist STATIC
+        ${HOST_PBL_CORE} ${HOST_SBL_PERSIST} ${HOST_SIM}
     )
-    target_include_directories(aboot_host_persist PUBLIC ${ABOOT_INCLUDE_DIRS})
-    target_compile_definitions(aboot_host_persist PUBLIC
-        ABOOT_PLATFORM_SIM
-        ABOOT_PERSIST_ENABLED=1
+    target_include_directories(amboot_host_persist PUBLIC
+        ${AMBOOT_INC_SHARED} ${AMBOOT_INC_COMMON} ${AMBOOT_INC_PBL} ${AMBOOT_INC_SBL} ${AMBOOT_INC_ROOT})
+    target_compile_definitions(amboot_host_persist PUBLIC
+        AMBOOT_PLATFORM_SIM
+        AMBOOT_PERSIST_ENABLED=1
     )
-    target_compile_options(aboot_host_persist PRIVATE -Wall -Wextra -Werror)
+    target_compile_options(amboot_host_persist PRIVATE -Wall -Wextra -Werror)
 
-    function(aboot_add_host_test test_name test_source test_lib)
+    function(amboot_add_host_test test_name test_source)
         add_executable(${test_name} tests/${test_source})
-        target_link_libraries(${test_name} PRIVATE ${test_lib})
-        target_include_directories(${test_name} PRIVATE ${ABOOT_INCLUDE_DIRS})
+        target_link_libraries(${test_name} PRIVATE ${ARGN})
+        target_include_directories(${test_name} PRIVATE ${AMBOOT_INCLUDE_DIRS})
         target_compile_options(${test_name} PRIVATE -Wall -Wextra -Werror)
         add_test(NAME ${test_name} COMMAND ${test_name})
     endfunction()
 
-    aboot_add_host_test(test_crc32 test_crc32.c aboot_host_pbl)
-    aboot_add_host_test(test_boot_manager test_boot_manager.c aboot_host_pbl)
-    aboot_add_host_test(test_app_table test_app_table.c aboot_host_pbl)
-    aboot_add_host_test(test_boot_table test_boot_table.c aboot_host_pbl)
-    aboot_add_host_test(test_boot_flow test_boot_flow.c aboot_host_pbl)
-    aboot_add_host_test(test_flash_engine test_flash_engine.c aboot_host_pbl)
-    aboot_add_host_test(test_sbl_loader test_sbl_loader.c aboot_host_pbl)
-    aboot_add_host_test(test_isotp test_isotp.c aboot_host_pbl)
-    aboot_add_host_test(test_can_raw test_can_raw.c aboot_host_pbl)
-    aboot_add_host_test(test_uds_pbl test_uds_pbl.c aboot_host_pbl)
-    aboot_add_host_test(test_boot_persist test_boot_persist.c aboot_host_persist)
-    aboot_add_host_test(test_uds_sbl test_uds_sbl.c aboot_host_sbl)
+    amboot_add_host_test(test_crc32 test_crc32.c amboot_host_pbl)
+    amboot_add_host_test(test_boot_manager test_boot_manager.c amboot_host_pbl)
+    amboot_add_host_test(test_app_table test_app_table.c amboot_host_pbl)
+    amboot_add_host_test(test_boot_table test_boot_table.c amboot_host_sbl)
+    amboot_add_host_test(test_boot_flow test_boot_flow.c amboot_host_pbl)
+    amboot_add_host_test(test_flash_engine test_flash_engine.c amboot_host_sbl amboot_host_pbl)
+    amboot_add_host_test(test_sbl_loader test_sbl_loader.c amboot_host_pbl)
+    amboot_add_host_test(test_isotp test_isotp.c amboot_host_pbl)
+    amboot_add_host_test(test_can_raw test_can_raw.c amboot_host_pbl)
+    amboot_add_host_test(test_uds_pbl test_uds_pbl.c amboot_host_pbl)
+    set(_app ${CMAKE_CURRENT_SOURCE_DIR}/../app)
+    target_sources(test_uds_pbl PRIVATE
+        pbl/protocol/boot_protocol.c
+        ${_app}/uds/Uds.c ${_app}/uds/Uds_Session.c ${_app}/uds/Uds_Reset.c
+        ${_app}/uds/Uds_Rdbi.c ${_app}/uds/Uds_Routine.c ${_app}/uds/Uds_TesterPresent.c)
+    target_include_directories(test_uds_pbl PRIVATE
+        ${_app}/uds ${_app}/platform ${_app}/config ${_app}/canif ${_app}/vhal ${_app}/osal)
+    target_compile_definitions(test_uds_pbl PRIVATE AMBOOT_APP_POLLING)
+    amboot_add_host_test(test_boot_persist test_boot_persist.c amboot_host_persist)
 endif()
 
 # ---------------------------------------------------------------------------
@@ -130,50 +148,52 @@ endif()
 #
 # Every .c / .S file is compiled to its own object by a custom command, then
 # the image is linked from those objects.  Two source classes:
-#   aboot   - this repository: -Wall -Wextra -Werror
+#   amboot (auto mcu bootloader)   - this repository: -Wall -Wextra -Werror
 #   vendor  - RTD sources and the generated/board configuration: -w
 # RTD headers are on -isystem; the S32K144 generate/board configuration and
-# the aboot headers are on -I.  The RTD tree location is the cache variable
-#   ABOOT_S32K1_RTD   (override with -DABOOT_S32K1_RTD=<path>)
+# the amboot (auto mcu bootloader) headers are on -I.  The RTD tree location is the cache variable
+#   AMBOOT_S32K1_RTD   (override with -DAMBOOT_S32K1_RTD=<path>)
 # ---------------------------------------------------------------------------
-if(ABOOT_BUILD_ARM)
-    if(NOT ABOOT_ARM_GCC)
-        find_program(ABOOT_ARM_GCC NAMES arm-none-eabi-gcc)
+if(AMBOOT_BUILD_ARM)
+    if(NOT AMBOOT_ARM_GCC)
+        find_program(AMBOOT_ARM_GCC NAMES arm-none-eabi-gcc)
     endif()
-    if(NOT ABOOT_ARM_OBJCOPY)
-        find_program(ABOOT_ARM_OBJCOPY NAMES arm-none-eabi-objcopy)
+    if(NOT AMBOOT_ARM_OBJCOPY)
+        find_program(AMBOOT_ARM_OBJCOPY NAMES arm-none-eabi-objcopy)
     endif()
 
-    if(ABOOT_ARM_GCC AND ABOOT_ARM_OBJCOPY)
-        set(ABOOT_S32K1_RTD "${CMAKE_CURRENT_SOURCE_DIR}/${ARM_RTD_ROOT}" CACHE PATH
+    if(AMBOOT_ARM_GCC AND AMBOOT_ARM_OBJCOPY)
+        set(AMBOOT_S32K1_RTD "${CMAKE_CURRENT_SOURCE_DIR}/${ARM_RTD_ROOT}" CACHE PATH
             "RTD module root (repo copy of the used SDK files, hal/mcal)")
 
-        set(ABOOT_ARM_DIR ${CMAKE_CURRENT_BINARY_DIR}/arm)
-        file(MAKE_DIRECTORY ${ABOOT_ARM_DIR})
-
-        set(ABOOT_ARM_ARCH_FLAGS -mcpu=cortex-m4 -mthumb -mfloat-abi=soft)
-        set(ABOOT_ARM_CODE_FLAGS
+        set(AMBOOT_ARM_DIR ${CMAKE_CURRENT_BINARY_DIR}/arm)
+        file(MAKE_DIRECTORY ${AMBOOT_ARM_DIR})
+        set(AMBOOT_ARM_ARCH_FLAGS -mcpu=cortex-m4 -mthumb -mfloat-abi=soft)
+        set(AMBOOT_ARM_CODE_FLAGS
             -std=c99 -Os -g -ffreestanding -fno-builtin
             -fdata-sections -ffunction-sections)
-        set(ABOOT_ARM_ABOOT_WARN_FLAGS -Wall -Wextra -Werror)
-        set(ABOOT_ARM_VENDOR_WARN_FLAGS -w)
-        set(ABOOT_ARM_COMMON_DEFINES
-            -DABOOT_PLATFORM_S32K144
+        set(AMBOOT_ARM_AMBOOT_WARN_FLAGS -Wall -Wextra -Werror)
+        set(AMBOOT_ARM_VENDOR_WARN_FLAGS -w)
+        set(AMBOOT_ARM_COMMON_DEFINES
+            -DAMBOOT_PLATFORM_S32K144
             -DCPU_S32K144HFT0VLLT
             -DGCC
             -DDISABLE_MCAL_INTERMODULE_ASR_CHECK
             -DENABLE_FPU)
 
         # S32K144 project configuration (single copy, see sources.json).
-        set(ABOOT_S32K_CFG_DIR ${CMAKE_CURRENT_SOURCE_DIR}/hal/s32ds/Can_S32K144)
-        set(ABOOT_ARM_INCLUDE_DIRS
-            ${CMAKE_CURRENT_SOURCE_DIR}/include
+        set(AMBOOT_S32K_CFG_DIR ${CMAKE_CURRENT_SOURCE_DIR}/hal/s32ds/Can_S32K144)
+        set(AMBOOT_ARM_INCLUDE_COMMON
+            ${AMBOOT_INC_SHARED}
+            ${AMBOOT_INC_COMMON}
             ${CMAKE_CURRENT_SOURCE_DIR}
             ${CMAKE_CURRENT_SOURCE_DIR}/hal
-            ${ABOOT_S32K_CFG_DIR}/generate/include
-            ${ABOOT_S32K_CFG_DIR}/board)
+            ${AMBOOT_S32K_CFG_DIR}/generate/include
+            ${AMBOOT_S32K_CFG_DIR}/board)
+        set(AMBOOT_ARM_INCLUDE_PBL ${AMBOOT_ARM_INCLUDE_COMMON} ${AMBOOT_INC_PBL})
+        set(AMBOOT_ARM_INCLUDE_SBL ${AMBOOT_ARM_INCLUDE_COMMON} ${AMBOOT_INC_SBL})
 
-        set(ABOOT_RTD_INCLUDE_DIRS
+        set(AMBOOT_RTD_INCLUDE_DIRS
             BaseNXP_TS_T40D2M30I0R0/header
             BaseNXP_TS_T40D2M30I0R0/include
             Platform_TS_T40D2M30I0R0/include
@@ -189,14 +209,14 @@ if(ABOOT_BUILD_ARM)
             Mcl_TS_T40D2M30I0R0/include
             Rte_TS_T40D2M30I0R0/include
             MemIf_TS_T40D2M30I0R0/include)
-        list(TRANSFORM ABOOT_RTD_INCLUDE_DIRS PREPEND "${ABOOT_S32K1_RTD}/")
+        list(TRANSFORM AMBOOT_RTD_INCLUDE_DIRS PREPEND "${AMBOOT_S32K1_RTD}/")
 
-        # aboot_arm_object(<objects-var> <image> <class> <source>)
+        # amboot_arm_object(<objects-var> <image> <class> <source>)
         #   <image>  pbl | sbl
-        #   <class>  aboot | vendor
+        #   <class>  amboot (auto mcu bootloader) | vendor
         #   <source> relative to boot/, or absolute (RTD tree)
         # Appends the object path to <objects-var> in the caller's scope.
-        function(aboot_arm_object objs_var image class source)
+        function(amboot_arm_object objs_var image class source)
             if(IS_ABSOLUTE "${source}")
                 set(_src "${source}")
             else()
@@ -206,38 +226,43 @@ if(ABOOT_BUILD_ARM)
             get_filename_component(_base "${_src}" NAME_WE)
             string(MD5 _hash "${_src}")
             string(SUBSTRING "${_hash}" 0 8 _hash)
-            set(_obj "${ABOOT_ARM_DIR}/${image}/${_base}_${_hash}.o")
+            set(_obj "${AMBOOT_ARM_DIR}/${image}/${_base}_${_hash}.o")
 
             if(image STREQUAL "sbl")
-                set(_image_defs -DABOOT_TARGET_SBL)
+                set(_image_defs)
             else()
-                set(_image_defs -DABOOT_CLOCK_MCAL_PLL48)
-                if(ABOOT_SKIP_SECURITY_TEST)
-                    message(WARNING "ABOOT_SKIP_SECURITY_TEST=ON: PBL UDS security gate is DISABLED (test image only)")
-                    list(APPEND _image_defs -DABOOT_SKIP_SECURITY=1)
+                set(_image_defs -DAMBOOT_CLOCK_MCAL_PLL48)
+                if(AMBOOT_SKIP_SECURITY_TEST)
+                    message(WARNING "AMBOOT_SKIP_SECURITY_TEST=ON: PBL UDS security gate is DISABLED (test image only)")
+                    list(APPEND _image_defs -DAMBOOT_SKIP_SECURITY=1)
                 endif()
             endif()
 
             if(class STREQUAL "vendor")
-                set(_warn ${ABOOT_ARM_VENDOR_WARN_FLAGS})
+                set(_warn ${AMBOOT_ARM_VENDOR_WARN_FLAGS})
             else()
-                set(_warn ${ABOOT_ARM_ABOOT_WARN_FLAGS})
+                set(_warn ${AMBOOT_ARM_AMBOOT_WARN_FLAGS})
             endif()
 
+            if(image STREQUAL "sbl")
+                set(_roots ${AMBOOT_ARM_INCLUDE_SBL})
+            else()
+                set(_roots ${AMBOOT_ARM_INCLUDE_PBL})
+            endif()
             set(_incs)
-            foreach(_dir IN LISTS ABOOT_ARM_INCLUDE_DIRS)
+            foreach(_dir IN LISTS _roots)
                 list(APPEND _incs "-I${_dir}")
             endforeach()
-            foreach(_dir IN LISTS ABOOT_RTD_INCLUDE_DIRS)
+            foreach(_dir IN LISTS AMBOOT_RTD_INCLUDE_DIRS)
                 list(APPEND _incs -isystem "${_dir}")
             endforeach()
 
-            file(MAKE_DIRECTORY "${ABOOT_ARM_DIR}/${image}")
+            file(MAKE_DIRECTORY "${AMBOOT_ARM_DIR}/${image}")
             add_custom_command(
                 OUTPUT ${_obj}
-                COMMAND ${ABOOT_ARM_GCC}
-                        ${ABOOT_ARM_ARCH_FLAGS} ${ABOOT_ARM_CODE_FLAGS}
-                        ${ABOOT_ARM_COMMON_DEFINES} ${_image_defs}
+                COMMAND ${AMBOOT_ARM_GCC}
+                        ${AMBOOT_ARM_ARCH_FLAGS} ${AMBOOT_ARM_CODE_FLAGS}
+                        ${AMBOOT_ARM_COMMON_DEFINES} ${_image_defs}
                         ${_warn} ${_incs}
                         -MD -MF ${_obj}.d -c ${_src} -o ${_obj}
                 DEPFILE ${_obj}.d
@@ -249,63 +274,86 @@ if(ABOOT_BUILD_ARM)
             set(${objs_var} ${${objs_var}} ${_obj} PARENT_SCOPE)
         endfunction()
 
-        # aboot_arm_image(<image> <objects-var> <linker-script>)
-        #   Links the objects into aboot-<image>.elf / .bin and defines arm-<image>.
-        function(aboot_arm_image image objs_var ld_script)
-            set(_elf ${ABOOT_ARM_DIR}/aboot-${image}.elf)
-            set(_bin ${ABOOT_ARM_DIR}/aboot-${image}.bin)
-            set(_s19 ${ABOOT_ARM_DIR}/aboot-${image}.s19)
-            set(_map ${ABOOT_ARM_DIR}/aboot-${image}.map)
+        # amboot_arm_image(<image> <objects-var> <linker-script>)
+        #   Links the objects into amboot-<image>.elf / .bin and defines arm-<image>.
+        function(amboot_arm_image image objs_var ld_script)
+            set(_elf ${AMBOOT_ARM_DIR}/amboot-${image}.elf)
+            set(_bin ${AMBOOT_ARM_DIR}/amboot-${image}.bin)
+            set(_s19 ${AMBOOT_ARM_DIR}/amboot-${image}.s19)
+            set(_map ${AMBOOT_ARM_DIR}/amboot-${image}.map)
             set(_objs ${${objs_var}})
+            set(_linked ${_elf})
+            if(image STREQUAL "sbl")
+                set(_linked ${AMBOOT_ARM_DIR}/sbl-unsealed.elf)
+                set(_raw ${AMBOOT_ARM_DIR}/sbl-unsealed.bin)
+                set(_api ${AMBOOT_ARM_DIR}/sbl-api.bin)
+                add_custom_command(
+                    OUTPUT ${_elf}
+                    BYPRODUCTS ${_raw} ${_api}
+                    COMMAND ${AMBOOT_ARM_OBJCOPY} -O binary ${_linked} ${_raw}
+                    COMMAND seal_sbl ${_raw} ${_api}
+                    COMMAND ${AMBOOT_ARM_OBJCOPY} --update-section .sbl_api=${_api} ${_linked} ${_elf}
+                    DEPENDS ${_linked} seal_sbl
+                    VERBATIM)
+            endif()
 
             add_custom_command(
-                OUTPUT ${_elf} ${_map}
-                COMMAND ${ABOOT_ARM_GCC} ${ABOOT_ARM_ARCH_FLAGS} -nostdlib
+                OUTPUT ${_linked} ${_map}
+                COMMAND ${AMBOOT_ARM_GCC} ${AMBOOT_ARM_ARCH_FLAGS} -nostdlib
                         -T ${ld_script}
                         -Wl,--gc-sections -Wl,-Map=${_map}
-                        -o ${_elf} ${_objs} -lgcc
+                        -o ${_linked} ${_objs} -lgcc
                 DEPENDS ${_objs} ${ld_script}
                 WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
                 VERBATIM)
             add_custom_command(
                 OUTPUT ${_bin}
-                COMMAND ${ABOOT_ARM_OBJCOPY} -O binary ${_elf} ${_bin}
+                COMMAND ${AMBOOT_ARM_OBJCOPY} -O binary ${_elf} ${_bin}
                 DEPENDS ${_elf}
                 VERBATIM)
             add_custom_command(
                 OUTPUT ${_s19}
-                COMMAND ${ABOOT_ARM_OBJCOPY} -O srec --srec-forceS3 ${_elf} ${_s19}
+                COMMAND ${AMBOOT_ARM_OBJCOPY} -O srec --srec-forceS3 ${_elf} ${_s19}
                 DEPENDS ${_elf}
                 VERBATIM)
             add_custom_target(arm-${image} DEPENDS ${_elf} ${_bin} ${_s19})
         endfunction()
 
         # ---- PBL: full flash-mode stack (clock, CAN, pins, WDOG, time, IRQ, FTFC)
-        set(ABOOT_ARM_PBL_OBJS)
+        set(AMBOOT_ARM_PBL_OBJS)
         foreach(_f IN LISTS ARM_PBL_CORE ARM_PBL_PROTO ARM_PBL_MCAL)
-            aboot_arm_object(ABOOT_ARM_PBL_OBJS pbl aboot ${_f})
+            amboot_arm_object(AMBOOT_ARM_PBL_OBJS pbl amboot ${_f})
         endforeach()
         foreach(_f IN LISTS ARM_PBL_RTD)
-            aboot_arm_object(ABOOT_ARM_PBL_OBJS pbl vendor "${ABOOT_S32K1_RTD}/${_f}")
+            amboot_arm_object(AMBOOT_ARM_PBL_OBJS pbl vendor "${AMBOOT_S32K1_RTD}/${_f}")
         endforeach()
         foreach(_f IN LISTS ARM_PBL_CONFIG)
-            aboot_arm_object(ABOOT_ARM_PBL_OBJS pbl vendor ${_f})
+            amboot_arm_object(AMBOOT_ARM_PBL_OBJS pbl vendor ${_f})
         endforeach()
-        aboot_arm_object(ABOOT_ARM_PBL_OBJS pbl aboot ${ARM_PBL_STARTUP})
-        aboot_arm_image(pbl ABOOT_ARM_PBL_OBJS "${CMAKE_CURRENT_SOURCE_DIR}/${ARM_PBL_LD}")
+        amboot_arm_object(AMBOOT_ARM_PBL_OBJS pbl amboot ${ARM_PBL_STARTUP})
+        amboot_arm_image(pbl AMBOOT_ARM_PBL_OBJS "${CMAKE_CURRENT_SOURCE_DIR}/${ARM_PBL_LD}")
+
+        # The APP cross-build only embeds the PBL and cannot run host tools.
+        if(AMBOOT_PBL_ONLY)
+            return()
+        endif()
 
         # ---- SBL: flash capability and BootTable only
-        set(ABOOT_ARM_SBL_OBJS)
+        add_executable(seal_sbl EXCLUDE_FROM_ALL tools/seal_sbl.c pbl/core/crc32.c)
+        target_include_directories(seal_sbl PRIVATE ${AMBOOT_INC_COMMON})
+        target_compile_definitions(seal_sbl PRIVATE AMBOOT_PLATFORM_S32K144)
+
+        set(AMBOOT_ARM_SBL_OBJS)
         foreach(_f IN LISTS ARM_SBL_CORE ARM_SBL_MCAL)
-            aboot_arm_object(ABOOT_ARM_SBL_OBJS sbl aboot ${_f})
+            amboot_arm_object(AMBOOT_ARM_SBL_OBJS sbl amboot ${_f})
         endforeach()
         foreach(_f IN LISTS ARM_SBL_RTD)
-            aboot_arm_object(ABOOT_ARM_SBL_OBJS sbl vendor "${ABOOT_S32K1_RTD}/${_f}")
+            amboot_arm_object(AMBOOT_ARM_SBL_OBJS sbl vendor "${AMBOOT_S32K1_RTD}/${_f}")
         endforeach()
         foreach(_f IN LISTS ARM_SBL_CONFIG)
-            aboot_arm_object(ABOOT_ARM_SBL_OBJS sbl vendor ${_f})
+            amboot_arm_object(AMBOOT_ARM_SBL_OBJS sbl vendor ${_f})
         endforeach()
-        aboot_arm_image(sbl ABOOT_ARM_SBL_OBJS "${CMAKE_CURRENT_SOURCE_DIR}/${ARM_SBL_LD}")
+        amboot_arm_image(sbl AMBOOT_ARM_SBL_OBJS "${CMAKE_CURRENT_SOURCE_DIR}/${ARM_SBL_LD}")
     else()
         message(STATUS "arm-none-eabi-gcc/objcopy not found; ARM targets disabled")
     endif()

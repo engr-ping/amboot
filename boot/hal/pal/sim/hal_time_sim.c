@@ -1,5 +1,5 @@
 /*
- * aboot - simulated millisecond time base.
+ * amboot (auto mcu bootloader) - simulated millisecond time base.
  */
 #include "hal/hal_time.h"
 #include "sim_board.h"
@@ -13,6 +13,11 @@ void hal_time_init(void)
 }
 
 uint32_t hal_time_get_ms(void)
+{
+    return s_ms;
+}
+
+uint32_t hal_time_get_ticks(void)
 {
     return s_ms;
 }

@@ -6,8 +6,7 @@ void Uds_HandleSessionControl(const uint8_t *data, uint8_t len)
     uint8_t suppress;
     uint8_t resp[6];
 
-    /* Expect at least SID + sub-function */
-    if (len < 2u)
+    if (len != 2u)
     {
         Uds_SendNegativeResponse(UDS_SID_DIAG_SESSION_CONTROL, URC_INCORRECT_MSG_LENGTH);
         return;
@@ -51,5 +50,5 @@ void Uds_HandleSessionControl(const uint8_t *data, uint8_t len)
     resp[4] = UDS_P2STAR_HI;
     resp[5] = UDS_P2STAR_LO;
 
-    Uds_TxResponse(resp, 6u);
+    Uds_TxResponse(resp, (sub == UDS_SUB_SESSION_PROGRAMMING) ? 2u : 6u);
 }

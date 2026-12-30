@@ -1,18 +1,18 @@
 /*
- * aboot HAL - CPU core and system control.
+ * amboot (auto mcu bootloader) HAL - CPU core and system control.
  */
 #ifndef HAL_SYSTEM_H
 #define HAL_SYSTEM_H
 
 #include <stdint.h>
-#include "aboot/compiler.h"
+#include "amboot/compiler.h"
 
 void hal_disable_irq(void);
 void hal_enable_irq(void);
 void hal_set_vtor(uint32_t base);
 void hal_set_msp(uint32_t msp);
-void hal_branch_to(uint32_t pc) ABOOT_NORETURN;
-void hal_system_reset(void) ABOOT_NORETURN;
+void hal_branch_to(uint32_t pc) AMBOOT_NORETURN;
+void hal_system_reset(void) AMBOOT_NORETURN;
 void hal_dmb(void);
 void hal_isb(void);
 

@@ -1,5 +1,5 @@
 /*
- * aboot - S32K144 system/core control (Cortex-M4F).
+ * amboot (auto mcu bootloader) - S32K144 system/core control (Cortex-M4F).
  *
  * Core registers (VTOR, AIRCR) and the SIM retention bit come from the
  * RTD device headers.  Reset uses SCB->AIRCR directly rather than

@@ -1,551 +1,394 @@
-/*
- * aboot - PBL UDS and SBL RAM download tests.
- */
-#include "test_common.h"
+/* Exercise the APP -> PBL -> RAM SBL -> APP path over simulated classic CAN. */
 #include <setjmp.h>
-#include "aboot/boot_manager.h"
-#include "aboot/crc32.h"
-#include "aboot/flash_engine.h"
-#include "aboot/sbl_loader.h"
-#include "protocol/flash_service.h"
 #include "test_uds_util.h"
-#include "hal/hal_flash.h"
-#include "hal/hal_memory.h"
+#include "amboot/boot_main.h"
+#include "amboot/boot_manager.h"
+#include "amboot/crc32.h"
+#include "amboot/sbl_loader.h"
+#include "pbl/protocol/flash_service.h"
+#include "Uds.h"
 
-static jmp_buf s_jmp;
-static uint32_t s_hook_pc;
-static bool s_hook_reset;
+static jmp_buf s_jump;
+static bool s_reset;
+static uint32_t s_pc;
+static uint8_t s_sbl[AMBOOT_SBL_SIZE];
+static uint8_t s_app[384U * 1024U - 8U];
+static uint32_t s_sbl_len;
+static uint32_t s_app_len;
+static const uint8_t session[] = { 0x10, 2 };
+static const uint8_t read_fp[] = { 0x22, 0xF1, 7 };
+static const uint8_t seed[] = { 0x27, 7 };
+static const uint8_t validate[] = { 0x31, 1, 0xFF, 3 };
+static const uint8_t erase[] = { 0x31, 1, 0xFF, 0, 0, 0, 0, 0xC0, 0 };
+static const uint8_t finalize[] = { 0x31, 1, 0xFF, 1 };
+static const uint8_t reset[] = { 0x11, 1 };
+static const uint8_t exit_req[] = { 0x37 };
+static uint8_t write_fp[33] = { 0x2E, 0xF1, 7, 1, 2, 3, 4 };
 
-static void control_hook(uint32_t pc, bool reset)
+static void control_hook(uint32_t pc, bool is_reset)
 {
-    s_hook_pc = pc;
-    s_hook_reset = reset;
-    (void)longjmp(s_jmp, 1);
+    s_pc = pc;
+    s_reset = is_reset;
+    longjmp(s_jump, 1);
 }
 
-static void setup_pbl(void)
+static void setup(void)
 {
     sim_reset_all();
     sim_flash_reset();
-    (void)hal_flash_init();
-    (void)app_table_init();
+    hal_flash_init();
     boot_mgr_init();
     app_table_reset_exhausted();
-    uds_server_init();
     uds_test_reset();
     sim_set_control_hook(control_hook);
+    uds_server_init();
 }
 
-static int enter_programming(void)
+static int expect(const uint8_t *req, uint32_t len, const uint8_t *data, uint32_t size)
 {
-    uint8_t req[2] = { 0x10U, 0x02U };
-    uds_test_message_t resp;
+    uds_test_message_t msg;
+    TEST_CHECK(uds_test_transact(req, len, &msg) == 0);
+    TEST_CHECK(msg.len == size && memcmp(data, msg.data, size) == 0);
+    return 0;
+}
 
-    if (uds_test_transact(req, sizeof(req), &resp) != 0) {
-        return -1;
-    }
-    if ((resp.len != 2U) || (resp.data[0] != 0x50U) ||
-        (resp.data[1] != 0x02U)) {
-        return -1;
+#define EXPECT(req, ...) TEST_CHECK(expect(req, sizeof(req), (const uint8_t[]){__VA_ARGS__}, \
+                                         sizeof((const uint8_t[]){__VA_ARGS__})) == 0)
+#define NRC(req, code) TEST_CHECK(uds_test_expect_nrc(req, sizeof(req), (req)[0], code) == 0)
+
+static int enter(void)
+{
+    uds_test_message_t msg;
+    EXPECT(session, 0x50, 2);
+    TEST_CHECK(uds_test_transact(read_fp, sizeof(read_fp), &msg) == 0);
+    TEST_CHECK(msg.len == 33U && msg.data[0] == 0x62 && msg.data[1] == 0xF1 && msg.data[2] == 7);
+    TEST_CHECK(memcmp(msg.data + 3, sim_flash_ptr(AMBOOT_FINGERPRINT_ADDR), 30U) == 0);
+    return 0;
+}
+
+static int request(uint32_t addr, uint32_t len, uint8_t nrc)
+{
+    uint8_t req[11] = { 0x34, 0, 0x44 };
+    test_put_be32(req + 3U, addr);
+    test_put_be32(req + 7U, len);
+    if (nrc != 0U) {
+        NRC(req, nrc);
+    } else {
+        EXPECT(req, 0x74, 0x20, 4, 2);
     }
     return 0;
 }
 
-static uint32_t build_request_download(uint8_t dformat,
-                                       uint8_t alfid,
-                                       uint32_t addr,
-                                       uint32_t size,
-                                       uint8_t *req)
+static int download(uint32_t addr, const uint8_t *image, uint32_t len)
 {
-    req[0] = 0x34U;
-    req[1] = dformat;
-    req[2] = alfid;
-    test_put_be32(&req[3], addr);
-    test_put_be32(&req[7], size);
-    return 11U;
-}
-
-static uint32_t build_transfer(uint8_t bsc,
-                               const uint8_t *data,
-                               uint32_t data_len,
-                               uint8_t *req)
-{
-    req[0] = 0x36U;
-    req[1] = bsc;
-    if (data_len > 0U) {
-        memcpy(&req[2], data, data_len);
+    uint8_t req[1026] = { 0x36, 1 };
+    uint32_t offset = 0U;
+    TEST_CHECK(request(addr, len, 0U) == 0);
+    while (offset < len) {
+        uint8_t expected[] = { 0x76, req[1] };
+        uint32_t n = len - offset;
+        if (n > 1024U) {
+            n = 1024U;
+        }
+        if (offset == 0U && n > 5U) {
+            n = 5U; /* exercise cross-block phrase staging */
+        }
+        memcpy(req + 2U, image + offset, n);
+        TEST_CHECK(expect(req, n + 2U, expected, sizeof(expected)) == 0);
+        offset += n;
+        req[1]++;
     }
-    return 2U + data_len;
+    EXPECT(exit_req, 0x77);
+    return 0;
 }
 
-static uint32_t build_exit(uint32_t crc, bool has_crc, uint8_t *req)
+static int load_sbl(void)
 {
-    req[0] = 0x37U;
-    if (has_crc) {
-        test_put_be32(&req[1], crc);
-        return 5U;
-    }
-    return 1U;
+    TEST_CHECK(download(AMBOOT_SBL_BASE, s_sbl, s_sbl_len) == 0);
+    TEST_CHECK(sbl_loader_api() == NULL);
+    EXPECT(validate, 0x71, 1, 0xFF, 3, 0);
+    TEST_CHECK(sbl_loader_api() != NULL);
+    return 0;
 }
 
-static uint32_t build_finalize(const uint8_t *params,
-                               uint32_t params_len,
-                               uint8_t *req)
+static int prepare(void)
 {
-    req[0] = 0x31U;
-    req[1] = 0x01U;
-    req[2] = 0xFFU;
-    req[3] = 0x01U;
-    if (params_len > 0U) {
-        memcpy(&req[4], params, params_len);
-    }
-    return 4U + params_len;
+    uds_test_message_t msg;
+    TEST_CHECK(enter() == 0);
+    TEST_CHECK(uds_test_unlock() == 0);
+    TEST_CHECK(load_sbl() == 0);
+    EXPECT(write_fp, 0x6E, 0xF1, 7);
+    TEST_CHECK(uds_test_transact(read_fp, sizeof(read_fp), &msg) == 0);
+    TEST_CHECK(msg.len == 33U && msg.data[0] == 0x62 && memcmp(msg.data + 1, write_fp + 1, 32U) == 0);
+    TEST_CHECK(sim_flash_ptr(AMBOOT_FINGERPRINT_ADDR)[30] == 0xFFU &&
+               sim_flash_ptr(AMBOOT_FINGERPRINT_ADDR)[31] == 0xFFU);
+    return 0;
 }
 
-static void make_sbl_image(uint8_t *image, uint32_t len, uint32_t pc)
+static int routine(const uint8_t *req, uint32_t len, uint8_t status)
 {
+    uds_test_message_t msg;
+    const uint8_t pending[] = { 0x7F, 0x31, 0x78 };
+    const uint8_t result[] = { 0x71, 1, req[2], req[3], status };
+    TEST_CHECK(uds_test_send_request(req, len) == 0);
+    TEST_CHECK(uds_test_read_response(&msg) == 0);
+    TEST_CHECK(msg.len == sizeof(pending) && memcmp(msg.data, pending, sizeof(pending)) == 0);
+    TEST_CHECK(uds_test_read_final(&msg) == 0);
+    TEST_CHECK(msg.len == sizeof(result) && memcmp(msg.data, result, sizeof(result)) == 0);
+    return 0;
+}
+
+static int check_crc(uint32_t crc, uint8_t status)
+{
+    uint8_t req[8] = { 0x31, 1, 2, 2 };
+    test_put_be32(req + 4, crc);
+    return routine(req, sizeof(req), status);
+}
+
+static int test_session_security(void)
+{
+    const uint8_t present[] = { 0x3E, 0 };
+    const uint8_t precheck[] = { 0x31, 1, 2, 3 };
+    const uint8_t did[] = { 0x22, 0xF1, 0x86 };
+    uint8_t key[18] = { 0x27, 8 };
+    uds_test_message_t msg;
     uint32_t i;
-
-    test_put_le32(&image[0], 0x20008000UL);
-    test_put_le32(&image[4], pc);
-    for (i = 8U; i < len; i++) {
-        image[i] = (uint8_t)((i * 11U) ^ 0x3CU);
+    setup();
+    EXPECT(precheck, 0x71, 1, 2, 3, 0);
+    EXPECT(did, 0x62, 0xF1, 0x86, 1);
+    NRC(seed, 0x7F);
+    NRC(read_fp, 0x7F);
+    EXPECT(session, 0x50, 2);
+    NRC(seed, 0x24);
+    NRC(write_fp, 0x33);
+    TEST_CHECK(enter() == 0);
+    NRC(key, 0x24);
+    for (i = 1U; i <= 3U; i++) {
+        TEST_CHECK(uds_test_transact(seed, sizeof(seed), &msg) == 0);
+        TEST_CHECK(msg.len == 18U && msg.data[0] == 0x67 && msg.data[1] == 7);
+        memcpy(key + 2, msg.data + 2, 16U);
+        NRC(key, (i == 3U) ? 0x36 : 0x35);
     }
-}
-
-static int test_session_security_dids(void)
-{
-    uint8_t req[8];
-    uds_test_message_t resp;
-    uint32_t key;
-    uint32_t seed;
-
-    setup_pbl();
-
-    /* TesterPresent and DIDs in default session. */
-    req[0] = 0x3EU;
-    req[1] = 0x00U;
-    TEST_CHECK(uds_test_transact(req, 2U, &resp) == 0);
-    TEST_CHECK(resp.len == 2U && resp.data[0] == 0x7EU &&
-               resp.data[1] == 0x00U);
-
-    req[0] = 0x22U;
-    req[1] = 0xF1U;
-    req[2] = 0x86U;
-    TEST_CHECK(uds_test_transact(req, 3U, &resp) == 0);
-    TEST_CHECK(resp.len == 4U && resp.data[0] == 0x62U &&
-               resp.data[1] == 0xF1U && resp.data[2] == 0x86U &&
-               resp.data[3] == 0x01U);
-
-    req[0] = 0x22U;
-    req[1] = 0xF1U;
-    req[2] = 0x90U;
-    TEST_CHECK(uds_test_transact(req, 3U, &resp) == 0);
-    TEST_CHECK(resp.len == 3U + 17U);
-    TEST_CHECK(memcmp(&resp.data[3], "ABOOT000000000001", 17U) == 0);
-
-    req[0] = 0x22U;
-    req[1] = 0xF1U;
-    req[2] = 0x95U;
-    TEST_CHECK(uds_test_transact(req, 3U, &resp) == 0);
-    TEST_CHECK(resp.len == 3U + 7U);
-    TEST_CHECK(memcmp(&resp.data[3], "S32K144", 7U) == 0);
-
-    req[0] = 0x22U;
-    req[1] = 0x12U;
-    req[2] = 0x34U;
-    TEST_CHECK(uds_test_expect_nrc(req, 3U, 0x22U, 0x31U) == 0);
-
-    req[0] = 0x22U;
-    req[1] = 0xF1U;
-    TEST_CHECK(uds_test_expect_nrc(req, 2U, 0x22U, 0x13U) == 0);
-
-    req[0] = 0x27U;
-    req[1] = 0x01U;
-    TEST_CHECK(uds_test_expect_nrc(req, 2U, 0x27U, 0x7FU) == 0);
-
-    /* Enter programming session. */
-    TEST_CHECK(enter_programming() == 0);
-
-    /* Seed/key with one bad key before the good one. */
-    req[0] = 0x27U;
-    req[1] = 0x01U;
-    TEST_CHECK(uds_test_transact(req, 2U, &resp) == 0);
-    TEST_CHECK(resp.len == 6U && resp.data[0] == 0x67U &&
-               resp.data[1] == 0x01U);
-    seed = ((uint32_t)resp.data[2] << 24U) |
-           ((uint32_t)resp.data[3] << 16U) |
-           ((uint32_t)resp.data[4] << 8U) |
-           (uint32_t)resp.data[5];
-    TEST_CHECK(seed == ABOOT_SECURITY_SEED);
-
-    req[0] = 0x27U;
-    req[1] = 0x02U;
-    test_put_be32(&req[2], 0UL);
-    TEST_CHECK(uds_test_expect_nrc(req, 6U, 0x27U, 0x35U) == 0);
-
-    key = seed ^ ABOOT_SECURITY_KEY_MASK;
-    test_put_be32(&req[2], key);
-    TEST_CHECK(uds_test_transact(req, 6U, &resp) == 0);
-    TEST_CHECK(resp.len == 2U && resp.data[0] == 0x67U &&
-               resp.data[1] == 0x02U);
-
-    req[0] = 0x22U;
-    req[1] = 0xF1U;
-    req[2] = 0x89U;
-    TEST_CHECK(uds_test_transact(req, 3U, &resp) == 0);
-    TEST_CHECK(resp.len == 8U);
-    TEST_CHECK(memcmp(&resp.data[3], "0.1.0", 5U) == 0);
-
-    /* Unsupported session sub-function keeps the current session. */
-    req[0] = 0x10U;
-    req[1] = 0x04U;
-    TEST_CHECK(uds_test_expect_nrc(req, 2U, 0x10U, 0x12U) == 0);
-
-    /* S3 timeout returns to default session and locks security. */
-    hal_time_delay_ms(ABOOT_UDS_S3_TIMEOUT_MS + 1U);
+    TEST_CHECK(enter() == 0);
+    NRC(seed, 0x37);
+    sim_time_advance(AMBOOT_SECURITY_DELAY_MS);
+    EXPECT(did, 0x62, 0xF1, 0x86, 1);
+    TEST_CHECK(enter() == 0 && uds_test_unlock() == 0);
+    NRC(erase, 0x22);
+    TEST_CHECK(request(AMBOOT_SBL_BASE, 7U, 0x31) == 0);
+    TEST_CHECK(request(AMBOOT_SBL_BASE, AMBOOT_SBL_SIZE + 1U, 0x31) == 0);
+    TEST_CHECK(request(AMBOOT_SBL_BASE, 64U, 0U) == 0);
+    sim_time_advance(4999U);
+    EXPECT(present, 0x7E, 0);
+    sim_time_advance(4999U);
     uds_server_poll();
-    req[0] = 0x22U;
-    req[1] = 0xF1U;
-    req[2] = 0x86U;
-    TEST_CHECK(uds_test_transact(req, 3U, &resp) == 0);
-    TEST_CHECK(resp.len == 4U && resp.data[3] == 0x01U);
-
-    req[0] = 0x34U;
-    TEST_CHECK(uds_test_expect_nrc(req, 1U, 0x34U, 0x7FU) == 0);
-
-    req[0] = 0x3EU;
-    req[1] = 0x00U;
-    TEST_CHECK(uds_test_transact(req, 2U, &resp) == 0);
-    TEST_CHECK(resp.len == 2U && resp.data[0] == 0x7EU);
-
-    TEST_CHECK(enter_programming() == 0);
-    req[0] = 0x34U;
-    TEST_CHECK(uds_test_expect_nrc(req, 1U, 0x34U, 0x33U) == 0);
-
-    /* Return to default session; ECMReset is not available there. */
-    req[0] = 0x10U;
-    req[1] = 0x01U;
-    TEST_CHECK(uds_test_transact(req, 2U, &resp) == 0);
-    TEST_CHECK(resp.len == 2U && resp.data[0] == 0x50U &&
-               resp.data[1] == 0x01U);
-    req[0] = 0x11U;
-    req[1] = 0x01U;
-    TEST_CHECK(uds_test_expect_nrc(req, 2U, 0x11U, 0x7FU) == 0);
-
-    return 0;
-}
-
-static int test_pbl_download_and_jump(void)
-{
-    uint8_t image[48];
-    uint8_t ram[48];
-    uint8_t req[64];
-    uds_test_message_t resp;
-    uint32_t crc;
-    uint32_t req_len;
-    uint32_t bsc;
-    uint32_t offset;
-    static const uint8_t chunks[] = { 5U, 5U, 5U, 5U, 5U, 3U };
-    uint32_t chunk_index;
-    uint32_t irq_before;
-
-    setup_pbl();
-    make_sbl_image(image, sizeof(image), ABOOT_SBL_BASE + 0x21UL);
-    crc = crc32_compute(image, sizeof(image));
-
-    TEST_CHECK(enter_programming() == 0);
-    TEST_CHECK(uds_test_unlock() == 0);
-
-    /* PBL cannot erase executing P-flash. */
-    req[0] = 0x31U;
-    req[1] = 0x01U;
-    req[2] = 0xFFU;
-    req[3] = 0x00U;
-    TEST_CHECK(uds_test_expect_nrc(req, 4U, 0x31U, 0x22U) == 0);
-    req[3] = 0x02U;
-    TEST_CHECK(uds_test_expect_nrc(req, 4U, 0x31U, 0x22U) == 0);
-    req[2] = 0x12U;
-    req[3] = 0x34U;
-    TEST_CHECK(uds_test_expect_nrc(req, 4U, 0x31U, 0x31U) == 0);
-    req[2] = 0xFFU;
-    req[3] = 0x01U;
-    req[1] = 0x02U;
-    TEST_CHECK(uds_test_expect_nrc(req, 4U, 0x31U, 0x12U) == 0);
-    req[1] = 0x01U;
-    TEST_CHECK(uds_test_expect_nrc(req, 3U, 0x31U, 0x13U) == 0);
-
-    /* RequestDownload parameter/range checks. */
-    req_len = build_request_download(0x00U, 0x44U, 0x20000000UL,
-                                     64UL, req);
-    TEST_CHECK(uds_test_expect_nrc(req, req_len, 0x34U, 0x31U) == 0);
-    /* App segments are resolved by the SBL table; without a loaded SBL the
-     * PBL has no table, so the address is out of range. */
-    req_len = build_request_download(0x00U, 0x44U, ABOOT_APP0_BASE,
-                                     64UL, req);
-    TEST_CHECK(uds_test_expect_nrc(req, req_len, 0x34U, 0x31U) == 0);
-    req_len = build_request_download(0x00U, 0x44U, ABOOT_SBL_BASE + 8UL,
-                                     64UL, req);
-    TEST_CHECK(uds_test_expect_nrc(req, req_len, 0x34U, 0x31U) == 0);
-    req_len = build_request_download(0x00U, 0x44U, ABOOT_SBL_BASE,
-                                     0UL, req);
-    TEST_CHECK(uds_test_expect_nrc(req, req_len, 0x34U, 0x31U) == 0);
-    req_len = build_request_download(0x00U, 0x44U, ABOOT_SBL_BASE,
-                                     ABOOT_SBL_SIZE + 1UL, req);
-    TEST_CHECK(uds_test_expect_nrc(req, req_len, 0x34U, 0x31U) == 0);
-    req_len = build_request_download(0x01U, 0x44U, ABOOT_SBL_BASE,
-                                     64UL, req);
-    TEST_CHECK(uds_test_expect_nrc(req, req_len, 0x34U, 0x31U) == 0);
-    req[0] = 0x34U;
-    req[1] = 0x00U;
-    req[2] = 0x44U;
-    TEST_CHECK(uds_test_expect_nrc(req, 3U, 0x34U, 0x13U) == 0);
-
-    /* Valid RequestDownload: LFI=0x20, maxBlock=0x0402, no pending. */
-    req_len = build_request_download(0x00U, 0x44U, ABOOT_SBL_BASE,
-                                     sizeof(image), req);
-    TEST_CHECK(uds_test_transact(req, req_len, &resp) == 0);
-    TEST_CHECK(resp.len == 4U && resp.data[0] == 0x74U &&
-               resp.data[1] == 0x20U && resp.data[2] == 0x04U &&
-               resp.data[3] == 0x02U);
-
-    /* Sequence checks before data is complete. */
-    req_len = build_exit(0U, false, req);
-    TEST_CHECK(uds_test_expect_nrc(req, req_len, 0x37U, 0x24U) == 0);
-    req_len = build_finalize(0, 0U, req);
-    TEST_CHECK(uds_test_expect_nrc(req, req_len, 0x31U, 0x24U) == 0);
-
-    /* Wrong block sequence counter does not advance the transfer. */
-    req_len = build_transfer(2U, &image[0], 5U, req);
-    TEST_CHECK(uds_test_expect_nrc(req, req_len, 0x36U, 0x73U) == 0);
-
-    /* First block uses a multi-frame request (20 payload bytes). */
-    req_len = build_transfer(1U, &image[0], 20U, req);
-    TEST_CHECK(uds_test_transact(req, req_len, &resp) == 0);
-    TEST_CHECK(resp.len == 2U && resp.data[0] == 0x76U &&
-               resp.data[1] == 0x01U);
-
-    offset = 20U;
-    bsc = 2U;
-    for (chunk_index = 0U; chunk_index < sizeof(chunks);
-         chunk_index++) {
-        uint32_t chunk = chunks[chunk_index];
-
-        req_len = build_transfer((uint8_t)bsc, &image[offset], chunk, req);
-        TEST_CHECK(uds_test_transact(req, req_len, &resp) == 0);
-        TEST_CHECK(resp.len == 2U && resp.data[0] == 0x76U &&
-                   resp.data[1] == (uint8_t)bsc);
-        offset += chunk;
-        bsc++;
-    }
-    TEST_CHECK(offset == sizeof(image));
-
-    TEST_CHECK(hal_ram_read(ABOOT_SBL_BASE, ram, sizeof(ram)) == 0);
-    TEST_CHECK(memcmp(ram, image, sizeof(image)) == 0);
-    TEST_CHECK(sbl_loader_get_state() == SBL_LOADER_READY);
-
-    /* TransferExit CRC validation (invalid length, bad CRC, good CRC). */
-    req[0] = 0x37U;
-    req[1] = 0x00U;
-    TEST_CHECK(uds_test_expect_nrc(req, 2U, 0x37U, 0x13U) == 0);
-    req_len = build_exit(crc ^ 1UL, true, req);
-    TEST_CHECK(uds_test_expect_nrc(req, req_len, 0x37U, 0x72U) == 0);
-    req_len = build_exit(crc, true, req);
-    TEST_CHECK(uds_test_transact(req, req_len, &resp) == 0);
-    TEST_CHECK(resp.len == 1U && resp.data[0] == 0x77U);
-
-    /* Finalize CRC parameter mismatch is rejected without jumping. */
-    {
-        uint8_t crc_bytes[4];
-        uds_test_message_t bad_resp;
-
-        test_put_be32(crc_bytes, crc ^ 1UL);
-        req_len = build_finalize(crc_bytes, 4U, req);
-        TEST_CHECK(uds_test_expect_nrc(req, req_len, 0x31U, 0x72U) == 0);
-        (void)bad_resp;
-    }
-
-    /* Finalize schedules a deferred jump to the validated RAM SBL. */
-    req_len = build_finalize(0, 0U, req);
-    TEST_CHECK(req_len == 4U);
-    s_hook_pc = 0U;
-    s_hook_reset = true;
-    irq_before = sim_get_irq_disable_count();
-    if (setjmp(s_jmp) == 0) {
-        uds_test_inject_sf(req, req_len);
-        uds_server_poll();
-        TEST_CHECK(0); /* must not return without jumping */
-    }
-    TEST_CHECK(!s_hook_reset);
-    TEST_CHECK(s_hook_pc == ABOOT_SBL_BASE + 0x21UL);
-    TEST_CHECK(sim_get_last_vtor() == ABOOT_SBL_BASE);
-    TEST_CHECK(sim_get_last_msp() == 0x20008000UL);
-    TEST_CHECK(sim_get_irq_disable_count() == irq_before + 1U);
-    TEST_CHECK(uds_test_read_response(&resp) == 0);
-    TEST_CHECK(resp.len == 5U && resp.data[0] == 0x71U &&
-               resp.data[1] == 0x01U && resp.data[2] == 0xFFU &&
-               resp.data[3] == 0x01U && resp.data[4] == 0x00U);
-
-    /* Finalize with a mismatching CRC parameter is rejected before jump. */
-    return 0;
-}
-
-static int test_reset_and_abort(void)
-{
-    uint8_t image[16];
-    uint8_t req[64];
-    uint8_t payload[8] = { 0U };
-    uds_test_message_t resp;
-    uint32_t req_len;
-    uint32_t reset_before;
-
-    setup_pbl();
-    make_sbl_image(image, sizeof(image), ABOOT_SBL_BASE + 0x21UL);
-    TEST_CHECK(enter_programming() == 0);
-    TEST_CHECK(uds_test_unlock() == 0);
-
-    /* Start a download and let S3 expire: download is aborted/locked. */
-    req_len = build_request_download(0x00U, 0x44U, ABOOT_SBL_BASE,
-                                     sizeof(image), req);
-    TEST_CHECK(uds_test_transact(req, req_len, &resp) == 0);
-    TEST_CHECK(resp.data[0] == 0x74U);
-    req_len = build_transfer(1U, &image[0], 5U, req);
-    TEST_CHECK(uds_test_transact(req, req_len, &resp) == 0);
     TEST_CHECK(flash_service_download_active());
-    TEST_CHECK(sbl_loader_get_state() == SBL_LOADER_RECEIVING);
-
-    hal_time_delay_ms(ABOOT_UDS_S3_TIMEOUT_MS + 1U);
+    sim_time_advance(1U);
     uds_server_poll();
-    TEST_CHECK(!flash_service_download_active());
-    TEST_CHECK(sbl_loader_get_state() == SBL_LOADER_IDLE);
+    TEST_CHECK(!flash_service_download_active() && sbl_loader_get_state() == SBL_LOADER_IDLE);
+    TEST_CHECK(enter() == 0);
+    TEST_CHECK(request(AMBOOT_SBL_BASE, 64U, 0x33) == 0);
+    return 0;
+}
 
-    TEST_CHECK(enter_programming() == 0);
-    TEST_CHECK(uds_test_unlock() == 0);
-    req_len = build_transfer(2U, &image[5], 1U, req);
-    TEST_CHECK(uds_test_expect_nrc(req, req_len, 0x36U, 0x24U) == 0);
+static int test_errors(void)
+{
+    uint8_t image[13] = { 0 };
+    uint8_t bad_erase[sizeof(erase)];
+    const uint8_t wrong_bsc[] = { 0x36, 2, 3 };
+    const uint8_t trailer[] = { 0x37, 0, 0, 0, 0 };
+    uint8_t corrupt = 0x55U;
+    setup();
+    TEST_CHECK(enter() == 0 && uds_test_unlock() == 0);
+    s_sbl[s_sbl_len - 1U] ^= 1U;
+    TEST_CHECK(download(AMBOOT_SBL_BASE, s_sbl, s_sbl_len) == 0);
+    EXPECT(validate, 0x71, 1, 0xFF, 3, 1);
+    TEST_CHECK(sbl_loader_api() == NULL);
+    s_sbl[s_sbl_len - 1U] ^= 1U;
+    TEST_CHECK(load_sbl() == 0);
+    TEST_CHECK(uds_test_expect_nrc(write_fp, 32U, 0x2E, 0x13) == 0);
+    NRC(erase, 0x22);
+    TEST_CHECK(prepare() == 0);
+    TEST_CHECK(request(AMBOOT_APP0_BASE, 13U, 0x24) == 0);
+    memcpy(bad_erase, erase, sizeof(erase));
+    bad_erase[4] = 1;
+    NRC(bad_erase, 0x31);
+    TEST_CHECK(request(AMBOOT_APP0_BASE + 8U, 13U, 0x31) == 0);
+    TEST_CHECK(request(AMBOOT_APP0_BASE, sizeof(s_app) + 1U, 0x31) == 0);
+    TEST_CHECK(request(AMBOOT_FINGERPRINT_ADDR, 8U, 0x31) == 0);
+    TEST_CHECK(routine(erase, sizeof(erase), 0) == 0);
+    sim_flash_set(AMBOOT_APP0_BASE, &corrupt, 1U);
+    TEST_CHECK(request(AMBOOT_APP0_BASE, 13U, 0x22) == 0);
+    TEST_CHECK(routine(erase, sizeof(erase), 0) == 0);
+    {
+        const uint8_t req[] = { 0x34, 0, 0x44, 0, 0, 0xC0, 0, 0, 0, 0, 13 };
+        const uint8_t pending[] = { 0x7F, 0x34, 0x78 };
+        const uint8_t ready[] = { 0x74, 0x20, 4, 2 };
+        uds_test_message_t msg;
+        sim_flash_set_read_delay(2U); /* Full-slot check takes 3072 ms. */
+        TEST_CHECK(uds_test_send_request(req, sizeof(req)) == 0);
+        sim_flash_set_read_delay(0U);
+        for (uint32_t i = 0; i < 2U; i++) {
+            TEST_CHECK(uds_test_read_response(&msg) == 0);
+            TEST_CHECK(msg.len == sizeof(pending) && memcmp(msg.data, pending, msg.len) == 0);
+        }
+        TEST_CHECK(uds_test_read_response(&msg) == 0);
+        TEST_CHECK(msg.len == sizeof(ready) && memcmp(msg.data, ready, msg.len) == 0);
+    }
+    NRC(wrong_bsc, 0x73);
+    NRC(exit_req, 0x24);
+    TEST_CHECK(routine(erase, sizeof(erase), 0) == 0);
+    TEST_CHECK(request(AMBOOT_APP0_BASE, 13U, 0U) == 0);
+    NRC(exit_req, 0x13);
+    NRC(trailer, 0x13);
+    TEST_CHECK(routine(erase, sizeof(erase), 0) == 0);
+    TEST_CHECK(download(AMBOOT_APP0_BASE, image, sizeof(image)) == 0);
+    TEST_CHECK(sim_flash_ptr(AMBOOT_APP0_BASE)[13] == 0xFFU);
+    sim_flash_set(AMBOOT_APP0_BASE + 10U, &corrupt, 1U);
+    TEST_CHECK(check_crc(crc32_compute(image, sizeof(image)), 1) == 0);
+    NRC(finalize, 0x24);
+    TEST_CHECK(routine(erase, sizeof(erase), 0) == 0);
+    TEST_CHECK(download(AMBOOT_APP0_BASE, image, sizeof(image)) == 0);
+    TEST_CHECK(check_crc(crc32_compute(image, sizeof(image)), 0) == 0);
+    EXPECT(finalize, 0x71, 1, 0xFF, 1, 1);
+    TEST_CHECK(!app_signature_valid(0U));
+    NRC(reset, 0x24);
+    test_put_le32(image, 0x20008000U);
+    test_put_le32(image + 4, AMBOOT_APP0_BASE + 9U);
+    TEST_CHECK(routine(erase, sizeof(erase), 0) == 0);
+    TEST_CHECK(download(AMBOOT_APP0_BASE, image, sizeof(image)) == 0);
+    TEST_CHECK(check_crc(crc32_compute(image, sizeof(image)), 0) == 0);
+    sim_flash_set(AMBOOT_FINGERPRINT_ADDR, &corrupt, 1U);
+    EXPECT(finalize, 0x71, 1, 0xFF, 1, 1);
+    TEST_CHECK(!app_signature_valid(0U));
+    sim_flash_reset(); /* simulates unavailable flash driver during erase */
+    TEST_CHECK(routine(erase, sizeof(erase), 1) == 0);
+    return 0;
+}
 
-    /* Oversized TransferData aborts the active download with 0x71. */
-    req_len = build_request_download(0x00U, 0x44U, ABOOT_SBL_BASE,
-                                     sizeof(payload), req);
-    TEST_CHECK(uds_test_transact(req, req_len, &resp) == 0);
-    req_len = build_transfer(1U, &image[0], 5U, req);
-    TEST_CHECK(uds_test_transact(req, req_len, &resp) == 0);
-    req_len = build_transfer(2U, &image[0], 5U, req);
-    TEST_CHECK(uds_test_expect_nrc(req, req_len, 0x36U, 0x71U) == 0);
-    TEST_CHECK(!flash_service_download_active());
+static int test_app_reset_to_boot(bool direct_start)
+{
+    const uint8_t app_reset[8] = { 2, 0x11, 2 };
+    const uint8_t programming[8] = { 2, 0x10, 2 };
+    uds_test_message_t msg;
+    uint32_t value;
+    setup();
+    test_install_app(0U);
+    if (direct_start) {
+        /* A debugger can enter APP0 without running PBL initialization. */
+        g_boot_mgr.struct_magic = 0U;
+        g_boot_mgr.struct_magic_inv = 0U;
+    } else {
+        TEST_CHECK(boot_mgr_set_active_app(0U));
+        TEST_CHECK(boot_mgr_set_attempt_count(1U));
+    }
+    Uds_Init();
+    sim_can_inject(UDS_TEST_REQ_ID, app_reset, sizeof(app_reset), false);
+    Uds_MainFunction();
+    TEST_CHECK(uds_test_read_response(&msg) == 0 && msg.len == 3U && msg.data[2] == 0x24U);
+    sim_can_inject(UDS_TEST_REQ_ID, programming, sizeof(programming), false);
+    Uds_MainFunction();
+    TEST_CHECK(uds_test_read_response(&msg) == 0 && msg.len == 2U &&
+               msg.data[0] == 0x50U && msg.data[1] == 2U);
+    TEST_CHECK(boot_mgr_get_upgrade_request(&value) && value == AMBOOT_BOOT_REQ_NONE);
+    if (setjmp(s_jump) == 0) {
+        sim_can_inject(UDS_TEST_REQ_ID, app_reset, sizeof(app_reset), false);
+        Uds_MainFunction();
+        TEST_CHECK(false);
+    }
+    TEST_CHECK(s_reset && sim_can_tx_count() == 0U);
+    TEST_CHECK(boot_mgr_get_upgrade_request(&value) && value == AMBOOT_BOOT_REQ_UPGRADE);
+    boot_mgr_init_if_needed();
+    TEST_CHECK(boot_mgr_get_upgrade_request(&value) && value == AMBOOT_BOOT_REQ_UPGRADE);
+    if (!direct_start) {
+        TEST_CHECK(boot_mgr_get_active_app(&value) && value == 0U);
+        TEST_CHECK(boot_mgr_get_attempt_count(&value) && value == 1U);
+    }
+    boot_main_init();
+    boot_main_step();
+    TEST_CHECK(boot_main_get_state() == AMBOOT_BOOT_STATE_FLASH);
+    TEST_CHECK(uds_test_read_response(&msg) == 0 && msg.len == 2U &&
+               msg.data[0] == 0x51U && msg.data[1] == 2U);
+    TEST_CHECK(boot_mgr_get_reset_response(&value) && value == AMBOOT_BOOT_RESET_RSP_NONE);
+    return 0;
+}
 
-    /* ECUReset: positive response then deferred reset. */
-    req[0] = 0x11U;
-    req[1] = 0x04U;
-    TEST_CHECK(uds_test_expect_nrc(req, 2U, 0x11U, 0x12U) == 0);
-
-    req[0] = 0x11U;
-    req[1] = 0x01U;
-    reset_before = sim_get_reset_count();
-    s_hook_pc = 0U;
-    s_hook_reset = false;
-    if (setjmp(s_jmp) == 0) {
-        uds_test_inject_sf(req, 2U);
+static int test_round_trip(void)
+{
+    uds_test_message_t msg;
+    uint32_t value;
+    uint8_t guard = 0x5AU;
+    TEST_CHECK(test_app_reset_to_boot(false) == 0);
+    TEST_CHECK(prepare() == 0);
+    sim_flash_set(AMBOOT_APP1_BASE, &guard, 1U);
+    TEST_CHECK(routine(erase, sizeof(erase), 0) == 0);
+    TEST_CHECK(!app_signature_valid(0U));
+    TEST_CHECK(download(AMBOOT_APP0_BASE, s_app, s_app_len) == 0);
+    TEST_CHECK(memcmp(sim_flash_ptr(AMBOOT_APP0_BASE), s_app, s_app_len) == 0);
+    TEST_CHECK(check_crc(crc32_compute(s_app, s_app_len), 0) == 0);
+    TEST_CHECK(!app_signature_valid(0U));
+    TEST_CHECK(boot_mgr_set_attempt_count(2U));
+    EXPECT(finalize, 0x71, 1, 0xFF, 1, 0);
+    TEST_CHECK(test_get_le32(sim_flash_ptr(0x6BFFCU)) == AMBOOT_APP_VALID_MAGIC);
+    TEST_CHECK(*sim_flash_ptr(0x6C000U) == guard);
+    TEST_CHECK(boot_mgr_get_upgrade_request(&value) && value == AMBOOT_BOOT_REQ_NONE);
+    TEST_CHECK(boot_mgr_get_attempt_count(&value) && value == 0U);
+    if (setjmp(s_jump) == 0) {
+        uds_test_inject_sf(reset, sizeof(reset));
         uds_server_poll();
-        TEST_CHECK(0);
+        TEST_CHECK(false);
     }
-    TEST_CHECK(s_hook_reset);
-    TEST_CHECK(sim_get_reset_count() == reset_before + 1U);
-    TEST_CHECK(uds_test_read_response(&resp) == 0);
-    TEST_CHECK(resp.len == 2U && resp.data[0] == 0x51U &&
-               resp.data[1] == 0x01U);
-
+    TEST_CHECK(s_reset && uds_test_read_response(&msg) == 0);
+    TEST_CHECK(msg.len == 2U && msg.data[0] == 0x51U && msg.data[1] == 1U);
+    if (setjmp(s_jump) == 0) {
+        boot_main_init();
+        for (uint32_t i = 0; i <= AMBOOT_BOOT_WINDOW_MS; i++) {
+            boot_main_step();
+        }
+        TEST_CHECK(false);
+    }
+    TEST_CHECK(!s_reset && s_pc == test_get_le32(s_app + 4));
+    TEST_CHECK(sim_get_last_vtor() == AMBOOT_APP0_BASE);
     return 0;
 }
 
-static int test_routine_precheck(void)
+static int read_image(const char *name, uint8_t *image, uint32_t capacity, uint32_t *size)
 {
-    uint8_t req[4];
-    uds_test_message_t resp;
-    static const uint8_t expect[5] = { 0x71U, 0x01U, 0x02U, 0x03U, 0x00U };
-
-    setup_pbl();
-
-    /* 31 01 02 03 is allowed in the default session without SecurityAccess. */
-    req[0] = 0x31U;
-    req[1] = 0x01U;
-    req[2] = 0x02U;
-    req[3] = 0x03U;
-    TEST_CHECK(uds_test_transact(req, 4U, &resp) == 0);
-    TEST_CHECK(resp.len == 5U && memcmp(resp.data, expect, 5U) == 0);
-
-    /* Same in the extended session. */
-    req[0] = 0x10U;
-    req[1] = 0x03U;
-    TEST_CHECK(uds_test_transact(req, 2U, &resp) == 0);
-    TEST_CHECK(resp.len == 2U && resp.data[0] == 0x50U);
-    req[0] = 0x31U;
-    req[1] = 0x01U;
-    req[2] = 0x02U;
-    req[3] = 0x03U;
-    TEST_CHECK(uds_test_transact(req, 4U, &resp) == 0);
-    TEST_CHECK(resp.len == 5U && memcmp(resp.data, expect, 5U) == 0);
-
+    FILE *file = fopen(name, "rb");
+    TEST_CHECK(file != NULL);
+    *size = (uint32_t)fread(image, 1U, capacity, file);
+    TEST_CHECK(*size >= 8U && fgetc(file) == EOF && !ferror(file));
+    TEST_CHECK(fclose(file) == 0);
     return 0;
 }
 
-static int test_pending_reset_response(void)
+int main(int argc, char **argv)
 {
-    uds_test_message_t resp;
-    uint32_t value = 0U;
-
-    setup_pbl();
-    TEST_CHECK(boot_mgr_get_reset_response(&value));
-    TEST_CHECK(value == ABOOT_BOOT_RESET_RSP_NONE);
-
-    /* Deferred 0x11 01 response is emitted once on PBL start-up. */
-    TEST_CHECK(boot_mgr_set_upgrade_request(ABOOT_BOOT_REQ_UPGRADE));
-    TEST_CHECK(boot_mgr_set_reset_response(ABOOT_BOOT_RESET_RSP_HARD));
-    uds_server_init();
-    TEST_CHECK(uds_test_read_response(&resp) == 0);
-    TEST_CHECK(resp.len == 2U && resp.data[0] == 0x51U &&
-               resp.data[1] == 0x01U);
-    TEST_CHECK(boot_mgr_get_reset_response(&value));
-    TEST_CHECK(value == ABOOT_BOOT_RESET_RSP_NONE);
-    TEST_CHECK(boot_mgr_get_upgrade_request(&value));
-    TEST_CHECK(value == ABOOT_BOOT_REQ_UPGRADE);
-
-    uds_server_init();
-    TEST_CHECK(uds_test_read_response(&resp) != 0);
-
-    /* Deferred 0x11 03 response. */
-    TEST_CHECK(boot_mgr_set_reset_response(ABOOT_BOOT_RESET_RSP_SOFT));
-    uds_server_init();
-    TEST_CHECK(uds_test_read_response(&resp) == 0);
-    TEST_CHECK(resp.len == 2U && resp.data[0] == 0x51U &&
-               resp.data[1] == 0x03U);
-    TEST_CHECK(boot_mgr_get_reset_response(&value));
-    TEST_CHECK(value == ABOOT_BOOT_RESET_RSP_NONE);
-
-    /* No pending response: start-up stays silent. */
-    uds_server_init();
-    TEST_CHECK(uds_test_read_response(&resp) != 0);
-
-    return 0;
-}
-
-int main(void)
-{
-    if (test_routine_precheck() != 0) {
-        return 1;
+    if (argc == 3) {
+        TEST_CHECK(read_image(argv[1], s_sbl, sizeof(s_sbl), &s_sbl_len) == 0);
+        TEST_CHECK(read_image(argv[2], s_app, sizeof(s_app), &s_app_len) == 0);
+    } else {
+        TEST_CHECK(argc == 1);
+        s_sbl_len = 64U;
+        test_put_le32(s_sbl, AMBOOT_SBL_API_MAGIC);
+        test_put_le32(s_sbl + 4, AMBOOT_SBL_API_VERSION);
+        test_put_le32(s_sbl + 8, s_sbl_len);
+        for (uint32_t i = SBL_API_IDX_INIT; i < AMBOOT_SBL_API_WORDS; i++) {
+            test_put_le32(s_sbl + i * 4U, AMBOOT_SBL_BASE + 49U);
+        }
+        test_put_le32(s_sbl + 12, crc32_compute(s_sbl, s_sbl_len));
+        s_app_len = sizeof(s_app);
+        for (uint32_t i = 0; i < s_app_len; i++) {
+            s_app[i] = (uint8_t)(i ^ (i >> 11U));
+        }
+        test_put_le32(s_app, 0x20008000U);
+        test_put_le32(s_app + 4, AMBOOT_APP0_BASE + 0x101U);
     }
-    if (test_pending_reset_response() != 0) {
-        return 1;
-    }
-    if (test_session_security_dids() != 0) {
-        return 1;
-    }
-    if (test_pbl_download_and_jump() != 0) {
-        return 1;
-    }
-    if (test_reset_and_abort() != 0) {
-        return 1;
-    }
-    (void)printf("test_uds_pbl OK\n");
+    TEST_CHECK(test_session_security() == 0);
+    TEST_CHECK(test_errors() == 0);
+    TEST_CHECK(test_app_reset_to_boot(true) == 0);
+    TEST_CHECK(test_round_trip() == 0);
+    printf("CAN round trip OK: SBL %u B, APP0 %u B, PC 0x%08X\n",
+           (unsigned)s_sbl_len, (unsigned)s_app_len, (unsigned)s_pc);
     return 0;
 }
