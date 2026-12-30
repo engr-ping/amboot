@@ -16,7 +16,7 @@
 ;
 ;   Settings: edit the block below (default = PBL from the CMake build).
 ;     &ELF     image to debug/program (default: ../build/arm/amboot-pbl.elf, CMake target arm-pbl)
-;     &VTOR    vector table base of the image: 0x0 for PBL, 0x8000 for APP0
+;     &VTOR    vector table base of the image: 0x0 for PBL, 0xC000 for APP0
 ;     &RANGE   flash range to erase/program; only touched sectors are erased
 ;     &DOFLASH 1 = program + verify, 0 = debug only (no flash write)
 ;     &BREAK   function for the on-chip breakpoint ("" = none)
@@ -97,7 +97,7 @@ ELSE
 )
 
 ; --------------------------------------------------------------------------------
-; 3. cold-start state: SP from the vector table, PC = Reset_Handler
+; 3. Explicit debugger entry, not a test of hardware reset.
 ; (after a debugger reset the BootROM may own the PC, so set it explicitly)
 Register.Set SP Data.Long(D:&VTOR)
 Register.Set PC ADDRESS.OFFSET(Var.ADDRESS(Reset_Handler))
@@ -123,8 +123,8 @@ GOSUB CheckLong
 &chk_name="FCF FSEC (0xFE = unsecure)"
 GOSUB CheckByte
 &chk_addr=0x40D
-&chk_val=0xFF
-&chk_name="FCF FOPT"
+&chk_val=0x7F
+&chk_name="FCF FOPT (P-Flash boot)"
 GOSUB CheckByte
 &chk_addr=0x40E
 &chk_val=0xFF

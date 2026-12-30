@@ -136,9 +136,8 @@ const Flexcan_Ip_ConfigType Flexcan_aCtrlConfigPB[1U]=
         /* The Enhanced Rx FIFO feature is enabled or not. */
         (boolean)FALSE,
         #endif
-        /* Normal mode: frames go to the physical bus (bootloader runs on a real CAN bus).
-           Was FLEXCAN_LOOPBACK_MODE inherited from the RTD example self-test. */
-        FLEXCAN_NORMAL_MODE,
+        /* Loopback enabled .flexcanMode */
+        FLEXCAN_LOOPBACK_MODE,
 #if (FLEXCAN_IP_FEATURE_HAS_MEM_ERR_DET == STD_ON)
 #if (FLEXCAN_IP_FEATURE_MEM_ERR_DET_ENABLED == STD_ON)
         /* Memory error response .flexcanModeErrResponse - not apply for HLD */

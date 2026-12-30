@@ -92,7 +92,7 @@ void boot_flash_mode_step(void);
 |---|---|
 | `boot_decide(uint32_t *app_index)` | PBL 专用纯决策函数：检查升级请求、遍历 App 候选表、更新 `attempt_count` / `active_app_index`；返回 `AMBOOT_DECISION_JUMP` 时写入选中的 `*app_index`，返回 `AMBOOT_DECISION_FLASH` 表示进入刷写模式。不执行跳转 |
 | `boot_main(void)` | PBL 完整启动流程：检查/初始化 BootManager、调用 `hal_retention_prepare()`、决策跳转 App 或进入刷写模式；成功跳转/进入刷写循环后不返回。仅 PBL 编译 |
-| `boot_flash_mode_init(void)` | PBL 刷写模式初始化时钟、引脚、时间、中断、CAN 和看门狗；Flash 驱动由 SBL 初始化 |
+| `boot_flash_mode_init(void)` | PBL 刷写模式初始化时钟、引脚、时间、中断、CAN 和看门狗（`AMBOOT_WDOG_ENABLE` 决定启用或关闭）；Flash 驱动由 SBL 初始化 |
 | `boot_main_step(void)` | 状态机一次 tick：窗口内检查升级标志，窗口结束决策并跳转，或进入刷写模式后每 tick 喂狗与协议轮询 |
 | `boot_flash_mode_step(void)` | 刷写模式单 tick：喂狗并执行协议轮询 |
 
@@ -408,11 +408,12 @@ int hal_comm_recv_raw(uint32_t *id, bool *extended,
 void hal_time_init(void);
 uint32_t hal_time_get_ms(void);
 void hal_time_delay_ms(uint32_t ms);
+void hal_wdog_disable(void);
 void hal_wdog_init(void);
 void hal_wdog_feed(void);
 ```
 
-仅刷写模式使用。S32K144 时基使用 SysTick 1 ms 轮询（无中断）；看门狗由 `AMBOOT_WDOG_ENABLE` 控制，默认禁用且 `feed` 为空操作。
+`hal_wdog_disable()` 仅在 `boot_main()` 入口调用，关闭复位默认使能的看门狗，正常启动路径唯一的外设访问。`hal_wdog_init()` 仅刷写模式调用：`AMBOOT_WDOG_ENABLE=0` 时再次关闭看门狗，`=1` 时配置并启动。时基使用 SysTick 1 ms 轮询（无中断）；`hal_wdog_feed()` 在看门狗未启用时为空操作。
 
 ### 3.6 中断控制器：`hal/hal_irq.h`
 

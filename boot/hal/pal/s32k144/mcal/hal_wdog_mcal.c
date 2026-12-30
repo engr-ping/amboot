@@ -1,9 +1,10 @@
 /*
- * amboot (auto mcu bootloader) - S32K144 watchdog (flash mode only).
+ * amboot (auto mcu bootloader) - S32K144 watchdog.
  *
- * Register sequence follows the S32K144 reference manual.  Access is through
- * the device header WDOG_Type
- * (IP_WDOG); see the report for why the RTD Wdog_Ip driver is not used.
+ * The watchdog is enabled out of reset.  hal_wdog_disable() turns it off on
+ * PBL entry; hal_wdog_init() disables it (AMBOOT_WDOG_ENABLE=0) or configures
+ * it (AMBOOT_WDOG_ENABLE=1).  Access is through the device header WDOG_Type
+ * (IP_WDOG).
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -60,10 +61,31 @@ static bool wdog_unlock(void)
     return wdog_wait_unlocked(true);
 }
 
+static void wdog_disable_config(void)
+{
+    if (!wdog_unlock()) {
+        return;
+    }
+
+    IP_WDOG->CS = HAL_WDOG_CS_DISABLE_VALUE;
+    IP_WDOG->TOVAL = HAL_WDOG_DEFAULT_TOVAL;
+    IP_WDOG->WIN = 0U;
+    IP_WDOG->CNT = HAL_WDOG_REFRESH_VALUE;
+    (void)wdog_wait_rcs();
+    s_wdog_enabled = false;
+}
+
+/* Called first on PBL entry: the reset-default watchdog would otherwise reset the MCU during the boot window. */
+void hal_wdog_disable(void)
+{
+    wdog_disable_config();
+}
+
 void hal_wdog_init(void)
 {
     s_wdog_enabled = false;
 
+#if AMBOOT_WDOG_ENABLE
     /* If already enabled, leave the configuration alone and just track it. */
     if ((IP_WDOG->CS & WDOG_CS_EN_MASK) != 0U) {
         s_wdog_enabled = true;
@@ -74,7 +96,6 @@ void hal_wdog_init(void)
         return;
     }
 
-#if AMBOOT_WDOG_ENABLE
     {
         uint32_t cs = WDOG_CS_CMD32EN_MASK |
                       WDOG_CS_CLK(1U) |
@@ -90,12 +111,8 @@ void hal_wdog_init(void)
         IP_WDOG->CNT = HAL_WDOG_REFRESH_VALUE;
     }
 #else
-    IP_WDOG->CS = HAL_WDOG_CS_DISABLE_VALUE;
-    IP_WDOG->TOVAL = HAL_WDOG_DEFAULT_TOVAL;
-    IP_WDOG->WIN = 0U;
-    IP_WDOG->CNT = HAL_WDOG_REFRESH_VALUE;
-    (void)wdog_wait_rcs();
-    s_wdog_enabled = false;
+    /* Disabled by configuration; also clears the reset-default enable bit. */
+    wdog_disable_config();
 #endif
 }
 

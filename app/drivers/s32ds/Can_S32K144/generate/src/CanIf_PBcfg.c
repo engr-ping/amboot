@@ -77,39 +77,10 @@ extern "C"{
 
 
 
-/* Upper-layer callbacks, defined in hal/pal/s32k144/mcal/hal_comm_mcal.c. */
-extern void amboot_canif_rx_indication(PduIdType RxPduId, const PduInfoType *PduInfoPtr);
-extern void amboot_canif_tx_confirmation(PduIdType TxPduId, Std_ReturnType result);
-
-/* RX PDU 0: request frame 0x682, received through HOH 0 (exact hardware filter). */
-static const CanIf_RxPduType CanIf_aRxPdu[1U] =
-{
-    {
-        /* .PduId */            (PduIdType)0U,
-        /* .PduLengthCheck */   (boolean)TRUE,
-        /* .PduLength */        (uint16)8U,
-        /* .CanIfCtrlId */      (uint8)0U,
-        /* .UserRxIndication */ amboot_canif_rx_indication
-    }
-};
-
-/* TX PDU 0: response frame 0x602, sent through HOH 1 (Can_43 TX mailbox). */
-static const CanIf_TxPduType CanIf_aTxPdu[1U] =
-{
-    {
-        /* .PduId */                (PduIdType)0U,
-        /* .CanId */                (Can_IdType)0x602U,
-        /* .CanFrameType */         CANIF_STANDARD_CAN,
-        /* .CanHth */               (Can_HwHandleType)1U,
-        /* .CanIfCtrlId */          (uint8)0U,
-        /* .UserTxConfirmation */   amboot_canif_tx_confirmation
-    }
-};
-
 /* Here is the configuration related to Can_43_FLEXCAN Driver */
-static const CanIf_RxPduType * const CanIf_Can_43_FLEXCAN_HohToRxPduMapping[2U] =
+static const CanIf_RxPduType * const CanIf_Can_43_FLEXCAN_HohToRxPduMapping[2U] = 
 {
-    &CanIf_aRxPdu[0U],
+    NULL_PTR,
     NULL_PTR
 };
 static const CanIf_CanDrvConfigType CanIf_Can_43_FLEXCAN_DrvConfig = 
@@ -126,14 +97,14 @@ static const CanIf_CanDrvConfigType * const CanIf_CanDrvConfig[1U] =
 const CanIf_ConfigType CanIf_Config =
 {
     /* .NumRxPdu */
-    (uint8)1U,
+    (uint8)0U,
     /* .NumTxPdu */
-    (uint8)1U,
+    (uint8)0U,
     CanIf_CanDrvConfig,
     /* .CanIf_RxPduConfigPtr */
-    CanIf_aRxPdu,
+    NULL_PTR,
     /* .CanIf_TxPduConfigPtr */
-    CanIf_aTxPdu
+    NULL_PTR
 };
 
 #define CANIF_STOP_SEC_CONFIG_DATA_UNSPECIFIED

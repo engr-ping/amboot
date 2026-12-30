@@ -1,5 +1,7 @@
 # S32K144 烧录调试总结
 
+> 历史记录（旧工程）。下文的 FCF 偏移和启动方式不适用于当前镜像。当前 `0x40C` 是 FSEC (`0xFE`)，`0x40D` 是 FOPT (`0x7F`)；复位验证见 [S32K144 内存方案](../doc/s32k144-memory.md#34-s32k144-中断向量与-vtor-行为)。
+
 ## 目标
 将 `nonar/build/output.bin` (51312字节，包含bootloader+app) 烧录到S32K144芯片，并让bootloader跳转到app正常运行。
 

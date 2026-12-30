@@ -1,8 +1,10 @@
 /*
  * amboot (auto mcu bootloader) - boot decision and flash-mode entry.
  *
- * Phase 1 (decision) performs no peripheral initialisation.  Phase 2 is the
- * only place where clocks, pin muxing, communication, watchdog and interrupts
+ * On entry the watchdog is disabled (it is enabled out of reset), so the
+ * normal boot window cannot be reset by it.  Phase 1 (decision) otherwise
+ * performs no peripheral initialisation.  Phase 2 is the only place where
+ * clocks, pin muxing, communication, watchdog configuration and interrupts
  * are configured.
  */
 #include "amboot/boot_main.h"
@@ -84,15 +86,26 @@ void boot_flash_mode_init(void)
     hal_wdog_init();
 
     boot_protocol_init();
+
+}
+void boot_reset_response(void)
+{
+    static bool s_reset_sent = false;
+    if (s_reset_sent) {
+        return;
+    }
+    s_reset_sent = true;
+
     frame.id = AMBOOT_CAN_RESPONSE_ID;
     frame.dlc = 8U;  /* Example: set data length code to 8 bytes */
-    frame.data[1] = 0xAA;
-    frame.data[2] = 0x55;
-    frame.data[3] = 0xFF;
-    frame.data[4] = 0x11;
-    frame.data[5] = 0x22;
-    frame.data[6] = 0x33;
-    frame.data[7] = 0x44;
+    frame.data[1] = 0x02;
+    frame.data[2] = 0x51;
+    frame.data[3] = 0x03;
+    frame.data[4] = 0x00;
+    frame.data[5] = 0x00;
+    frame.data[6] = 0x00;
+    frame.data[7] = 0x00;
+    hal_comm_send(&frame,10);
 }
 
 /* One flash-mode tick: feed the watchdog, poll the protocol. */
@@ -104,7 +117,8 @@ void boot_flash_mode_step(void)
     boot_protocol_poll();
     frame.data[0] = s_tx_cnt;
     s_tx_cnt++;
-    //hal_comm_send(&frame,10);
+    boot_reset_response();
+
 }
 
 static amboot_boot_state_t s_state;

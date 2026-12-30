@@ -60,7 +60,7 @@ cmake --build app/build --target flash-images
 
 ### APP 上板检查
 
-1. 从 PBL 启动 APP 后，调试器应能看到 FreeRTOS 的 `Diag`、`LED`、空闲和定时器任务。PTD16 绿灯每 100 ms 翻转一次，完整周期 200 ms。诊断任务运行满 1 s 后，BootManager 的 `attempt_count` 应清零。
+1. 从 PBL 启动 APP 后，调试器应能看到 FreeRTOS 的 `Diag`、`LED`、空闲和定时器任务。RGB 三色灯每 2 s 轮换一次（红 PTB4 → 绿 PTB5 → 蓝 PTE8，低电平点亮），完整周期 6 s。诊断任务运行满 1 s 后，BootManager 的 `attempt_count` 应清零。
 2. 在 `0x682` 发送 `10 02`，确认 `0x602` 返回 `50 02`。在 5 s 内发送 `11 02`，等待复位后的 PBL 回应 `51 02`。
 3. 再发送 `10 02`，收到 `50 02` 后读取 `22 F1 07`，预期 `62 F1 07` 加 30 字节指纹。仅收到第一次 `50 02` 不能证明已进入 PBL。
 
@@ -82,7 +82,7 @@ amboot/
 | 编号 | 约束 |
 |---|---|
 | C1 | PBL 常驻 Flash，SBL 运行于 RAM；Flash 擦写只由 RAM SBL 执行 |
-| C2 | 正常启动路径零外设初始化（不配置 PCC/SCG/PORT/CAN/WDOG/NVIC），仅操作内核寄存器与允许的 Retention 位 |
+| C2 | 正常启动路径零外设初始化（不配置 PCC/SCG/PORT/CAN/NVIC；入口仅关闭复位默认使能的 WDOG），仅操作内核寄存器与允许的 Retention 位 |
 | C3 | 外设初始化集中在 `boot_flash_mode_init()` |
 | C4 | 控制标志使用成对值 + 位取反字段 |
 | C5 | 启动失败计数只用单个 `attempt_count` 字段 |

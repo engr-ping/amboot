@@ -136,8 +136,9 @@ SRAM_L (0x1FFF8000 .. 0x1FFFFFFF)       SRAM_U (0x20000000 .. 0x20007FFF)
 | `_sbss` / `_ebss` | `.bss` 范围 | 启动时清零 |
 
 - `.isr_vector` 位于 Flash 偏移 0，`ENTRY(Reset_Handler)`。
+- Flash 配置字段（FCF）固定在 `0x400..0x40F`。`0x40C..0x40F` 依次为 `FE 7F FF FF`（小端字 `0xFFFF7FFE`）：`FSEC=0xFE`，`FOPT=0x7F`（bit 7 清零，从 P-Flash 启动），`FEPROT=FDPROT=0xFF`。修改 FCF 后必须用调试器重新烧录含 PBL 的镜像；仅升级 APP0 不会更新首扇区。
 - `.data` 使用 `> RAM AT > FLASH`；`.boot_mgr` NOLOAD 不产生二进制内容，也不会在 `.bin` 中形成从 Flash 到 RAM 的巨大空洞。
-- PBL 启动文件不调用 `SystemInit`，不触碰 SCG/PCC/PORT/CAN/WDOG，不写 `SCB->VTOR`（保持复位默认 0）。
+- PBL 启动文件不调用 `SystemInit`，不触碰 SCG/PCC/PORT/CAN，不写 `SCB->VTOR`（保持复位默认 0）；WDOG 仅由 `boot_main()` 入口的 `hal_wdog_disable()` 关闭。
 - 正常启动路径只使用内核寄存器（IRQ 屏蔽、VTOR/MSP、DMB/ISB）与 `hal_retention_prepare()`；外设初始化只在 `boot_flash_mode_init()` 之后发生。
 
 ### 3.2 SBL 链接脚本：`boot/sbl/s32k144_sbl.ld`
@@ -182,6 +183,15 @@ SRAM_L (0x1FFF8000 .. 0x1FFFFFFF)       SRAM_U (0x20000000 .. 0x20007FFF)
 | PBL → App | PBL 写 `app_base` | `boot_jump_to_app()` 同样校验向量表后切换；App 启动再次设为自身 `_app_base` |
 | App 程序运行 | `app_base` | 禁止写 0 后不恢复 |
 
+复位验证使用 [合并镜像调试脚本](../app/scripts/s32k144_flash_debug.cmm)：
+
+TRACE32 的 `s32k.cmm` 默认保护 `0x400..0x40F`，常规 `FLASH.ReProgram` 不会更新 FOPT。烧录范围包含完整首扇区时，脚本先在调试器虚拟内存中核对 ELF 的 FCF。只有芯片旧配置与目标配置仅差 `FOPT=0xFF` 时才提示确认。选 **Yes** 后执行正常烧录，并用 `FLASH.AUTO ... /CENSORSHIP` 仅修改 `0x40D` 为 `0x7F`，复位前回读全部 16 字节。此操作会重写首扇区，保持供电稳定。选 **No** 则在任何烧录前退出。已为 `0x7F` 不再提示，`&DOFLASH=0` 不写 Flash。
+
+1. 复位停机时应有 `MSP = [0x0] = 0x20008000`、`PC = [0x4] & ~1`，入口在 PBL 内。合并 `output.elf` 的 `Reset_Handler` 符号属于 APP0，对应 `0xC004`，手动将 PC 设为该符号会跳过 PBL。
+2. 校验通过后，脚本从同一构建目录的 `boot/arm/amboot-pbl.elf` 追加 PBL 符号，不改 PC/SP。可在 `boot_main` 和 `App_Main` 处设硬件断点，确认先后顺序。
+3. 校验失败时脚本不启动程序，自动打开 `AREA`，并在 ELF 所在目录写入 `s32k144-last-failure.log`。失败数不是错误码：旧 FOPT 同时可触发配置和整镜像比对两项失败。
+4. 若停在 `0x1C0001CC` 等片内 ROM 地址，先核对 Flash `0x40D` 和复位锁存的 `FTFC_FOPT`（`0x40020003`），再用 PBL 入口硬件断点和 `RCM_SRS`（`0x4007F008`）、`RCM_SSRS`（`0x4007F018`）区分复位截停与反复复位。最终应拔掉调试器断电重上电验证。
+
 ---
 
 ## 4. S32K144 Flash/CAN 参数摘要（与内存/启动相关）
@@ -194,7 +204,7 @@ SRAM_L (0x1FFF8000 .. 0x1FFFFFFF)       SRAM_U (0x20000000 .. 0x20007FFF)
 | 时钟 | SIRC 8 MHz；CPU/BUS 分频 `/1`；PCC：FTFC/FlexCAN0 选择 SIRC 并开 CGC，PORTD/PORTE 开 CGC |
 | CAN0 引脚 | PTE4 = RX、PTE5 = TX（ALT5）；PTD0、PTE0 为 TJA1050 STB，GPIO 输出低（低=正常收发，高=待机） |
 | FlexCAN0 位时序 | 500 kbps，PRESDIV=0（/1），PROPSEG=4、PSEG1=4、PSEG2=4、RJW=3、CLKSRC=1；总 16 tq |
-| 看门狗 | WDOG 基址 `0x40052000`；正常启动路径不触碰；仅刷写模式按 `AMBOOT_WDOG_ENABLE` 初始化/喂狗 |
+| 看门狗 | WDOG 基址 `0x40052000`；复位后默认使能，PBL 入口 `hal_wdog_disable()` 关闭（否则 20 ms 启动窗口内复位）；之后仅刷写模式按 `AMBOOT_WDOG_ENABLE` 初始化/喂狗 |
 | 持久化 | 默认关闭；启用后使用 `0x7F000` 扇区，仅 RAM SBL 保存/擦除，PBL 启动仅读加载 |
 
 更详细的时钟/CAN/中断/移植说明见 [porting-guide.md](porting-guide.md) 与 [architecture.md](architecture.md)。

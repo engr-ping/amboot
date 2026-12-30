@@ -1,5 +1,7 @@
 # S32K144 Bootloader + App 烧录调试 — 完整任务说明
 
+> 此文记录旧工程的排查过程。当前 FCF 字节、APP0 地址和硬件复位验证以 [S32K144 内存方案](../doc/s32k144-memory.md#31-pbl-链接脚本bootpbls32k144_pblld) 为准，不使用下文的 `0x40B` 作为 FOPT 地址。
+
 ## 一、总体目标
 
 将 `nonar/build/output.bin`（包含 bootloader + app 的合并二进制，51312字节）烧录到 **FRDM-S32K144** 板卡上，并让芯片从 bootloader 开始执行。

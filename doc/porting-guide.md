@@ -177,7 +177,8 @@ int hal_comm_recv(hal_comm_frame_t *frame, uint32_t timeout_ms);
 | `hal_time_init()` | 仅刷写模式调用：启动毫秒时基（S32K144 可用 LPTMR/SysTick 等，注意默认时钟 8 MHz） |
 | `hal_time_get_ms()` | 返回单调递增毫秒计数（溢出可按无符号差值处理）；用于 P2/S3/ISO-TP 超时与延时 |
 | `hal_time_delay_ms(uint32_t ms)` | 毫秒忙等/阻塞延时；不能依赖中断（轮询实现） |
-| `hal_wdog_init()` | 仅刷写模式调用：按 `AMBOOT_WDOG_ENABLE` 决定是否启动/配置看门狗；PBL 正常路径禁止调用 |
+| `hal_wdog_disable()` | PBL 入口（`boot_main()` 第一条语句）调用：关闭复位默认使能的看门狗；正常启动路径唯一允许的外设访问 |
+| `hal_wdog_init()` | 仅刷写模式调用：按 `AMBOOT_WDOG_ENABLE` 决定是否启动/配置看门狗；`=0` 时再次关闭（幂等） |
 | `hal_wdog_feed()` | 刷写主循环/阻塞发送期间喂狗；若看门狗未启用应安全无副作用 |
 
 ### 3.6 中断与内存：`hal_irq.h` / `hal_memory.h`
@@ -287,7 +288,7 @@ SECTIONS
 | Flash 控制器 | FTFC：扇区 4 KB（`AMBOOT_FLASH_SECTOR_SIZE = 0x1000`），编程短语 8 字节（`AMBOOT_FLASH_WRITE_ALIGN = 8`）；擦除扇区命令 `0x09`，编程短语命令 `0x07`；擦写前通过 `hal_flash_prepare()` 关闭 OCMDR0/1 预取并处理命令完成/错误标志（使用 `AMBOOT_FLASH_TIMEOUT_LOOPS` 限时）；`mark_app_valid` 在 `slot_end - 8` 编程 8 字节 `{0xFFFFFFFF, 0x55AA55AA}` |
 | RAM 区域 | SRAM_L 32 KB @ `0x1FFF8000..0x1FFFFFFF`，SRAM_U 32 KB @ `0x20000000..0x20007FFF`；`hal_ram_range_valid()` 按 `AMBOOT_RAM_REGION_COUNT = 2` 分别校验，避免把非法地址/空洞当作有效 RAM；SBL 执行区为 SRAM_L 前 16 KB |
 | Retention | 软复位前通过 `hal_retention_prepare()` 清零 `SIM->CHIPCTL.SRAMU_RETEN`（bit20）；S32K144 语义下该位清零使复位后 SRAM_U 不清除（以参考手册为准），确保 `0x20000000` BootManager 跨复位保留；该操作不触碰其他外设 |
-| 看门狗 | WDOG 基址为 `0x40052000`（注意不是旧 `boot/` 中错误的 `0x40064000`）；PBL 正常路径不启动/不触碰看门狗，仅刷写模式 `hal_wdog_init()`/`hal_wdog_feed()` 访问 |
+| 看门狗 | WDOG 基址为 `0x40052000`（注意不是旧 `boot/` 中错误的 `0x40064000`）；复位后默认使能，PBL 入口 `hal_wdog_disable()` 关闭，之后仅刷写模式 `hal_wdog_init()`/`hal_wdog_feed()` 访问 |
 | SBL 校验后 | PBL 保持会话和 CAN 所有权，调用 SBL v2 函数表，不跳转 |
 
 APP2 之后的 `0x0007E000` 和 `0x0007F000` 分别保留给 F107 与可选持久化；任何 App 链接脚本不得使用这两个扇区，写入只能在 RAM SBL 中进行。
@@ -329,7 +330,7 @@ cmake --build build --target arm-sbl
 ### 8.1 正常启动路径零外设访问
 
 - 主机模拟测试断言正常跳转路径上 `sim_get_clock_init_count()`、`sim_get_pinmux_init_count()`、`sim_get_time_init_count()`、`sim_get_irq_init_count()`、`sim_get_comm_init_count()`、`sim_get_wdog_init_count()` 全部保持 0，同时检查跳转记录 `vtor == app_base`、`msp`/`pc` 正确。
-- 目标硬件上：用调试器/跟踪在 PBL 正常路径（无升级请求、App 有效）设断点，确认 PCC/SCG/PORT/FlexCAN/WDOG/NVIC 等寄存器未被写入；确认 PBL 启动文件未访问外设。
+- 目标硬件上：用调试器/跟踪在 PBL 正常路径（无升级请求、App 有效）设断点，确认 PCC/SCG/PORT/FlexCAN/NVIC 等寄存器未被写入；WDOG 仅在入口被写入一次（`CS` 的 EN 位清零）；确认 PBL 启动文件未访问外设。
 - 验证 App 1 s 后调用 `amboot_app_boot_confirm()` 使 `attempt_count` 归零；连续 3 次在 1 s 内复位后该槽位耗尽并切换下一候选或进入刷写模式。
 
 ### 8.2 C1–C8 约束验证
@@ -337,7 +338,7 @@ cmake --build build --target arm-sbl
 | 约束 | 验证方法 |
 |---|---|
 | C1 PBL 在 Flash、SBL 在 RAM | 断点确认 SBL 代码位于 `0x1FFF8000..0x1FFFBFFF`；FTFC 忙时不取指 Flash；仅在 SBL 未加载时对 `FF00` 返回条件错误 |
-| C2 正常路径零外设初始化 | 8.1 的模拟计数为 0 + 目标寄存器检查；PBL 启动文件审查（无 WDOG/SCG/PCC/PORT/VTOR 写 0） |
+| C2 正常路径零外设初始化 | 8.1 的模拟计数为 0（WDOG 仅 disable 一次）+ 目标寄存器检查；PBL 启动文件审查（无 SCG/PCC/PORT/VTOR 写 0） |
 | C3 外设初始化集中 | 代码审查确认外设初始化只在 `boot_flash_mode_init()`（及 SBL 的刷写模式初始化）；阶段 1 无外设访问 |
 | C4 成对字段 | 测试构造原值/反码不匹配、撕裂值，验证 `boot_mgr_read_pair()` 拒绝、`boot_mgr_init_if_needed()` 修复；确认写入顺序反码→DMB→原值→DMB |
 | C5 单 `attempt_count` | 审查 BootManager 无第二个成功/失败标志；测试跳转前计数 +1、App 确认清零、超过 3 修复为 0 |

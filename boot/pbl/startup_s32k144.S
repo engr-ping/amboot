@@ -113,14 +113,14 @@ Default_Handler:
 
     /* S32K144 flash configuration field (FCF), fixed at 0x00000400..0x0000040F.
      * Values: backdoor key 0xFF..FF, no P-Flash protection, FSEC = 0xFE (unsecure),
-     * FOPT/FEPROT/FDPROT = 0xFF. Without this section the vector-table tail and
-     * the first code bytes would be programmed into FSEC and could lock the MCU. */
+     * FOPT = 0x7F (P-Flash boot), FEPROT/FDPROT = 0xFF. Without this section the
+     * first code bytes would overlap the FCF and could lock the MCU. */
     .section .flash_config, "a", %progbits
     .global __flash_config
 __flash_config:
     .byte 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF  /* 0x400 backdoor key   */
     .byte 0xFF, 0xFF, 0xFF, 0xFF                          /* 0x408 PFPROT          */
     .byte 0xFE                                            /* 0x40C FSEC (unsecure) */
-    .byte 0xFF                                            /* 0x40D FOPT            */
+    .byte 0x7F                                            /* 0x40D FOPT: boot from P-Flash */
     .byte 0xFF                                            /* 0x40E FEPROT          */
     .byte 0xFF                                            /* 0x40F FDPROT          */

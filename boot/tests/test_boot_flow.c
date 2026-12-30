@@ -46,6 +46,7 @@ int main(void)
         uint32_t p0 = sim_get_pinmux_init_count();
         uint32_t u0 = sim_get_comm_init_count();
         uint32_t w0 = sim_get_wdog_init_count();
+        uint32_t wd0 = sim_get_wdog_disable_count();
         uint32_t i0 = sim_get_irq_init_count();
         uint32_t t0 = sim_get_time_init_count();
 
@@ -70,6 +71,8 @@ int main(void)
         TEST_CHECK(sim_get_pinmux_init_count() == p0);
         TEST_CHECK(sim_get_comm_init_count() == u0);
         TEST_CHECK(sim_get_wdog_init_count() == w0);
+        /* The watchdog is disabled once on PBL entry. */
+        TEST_CHECK(sim_get_wdog_disable_count() == wd0 + 1U);
         TEST_CHECK(sim_get_irq_init_count() == i0);
         TEST_CHECK(sim_get_time_init_count() == t0);
     }

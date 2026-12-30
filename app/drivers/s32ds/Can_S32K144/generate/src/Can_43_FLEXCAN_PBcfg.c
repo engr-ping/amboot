@@ -183,8 +183,8 @@ static const uint32 Can_au32HwBufferAddr_Ctrl0[2U]=
 static const Can_43_FLEXCAN_HwFilterType Can_aHwFilter_Object0[1U]=
 {
     {
-        (uint32)0x00000682U,
-        (uint32)0xDFFC0000U
+        (uint32)0x00000000U,
+        (uint32)0xc0000000U
     }
 };
 
@@ -235,7 +235,7 @@ static const Can_43_FLEXCAN_HwObjectConfigType Can_aHwObjectConfig[CAN_43_FLEXCA
         /* ID Message type */
         CAN_43_FLEXCAN_STANDARD,
         /* Object uses polling */
-        (boolean)TRUE,
+        (boolean)FALSE,
         /* Object enable trigger transmit */
         (boolean)FALSE,
         /* Number of Hw Object used in one Hoh */

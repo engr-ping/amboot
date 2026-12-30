@@ -34,6 +34,7 @@ uint32_t sim_get_clock_init_count(void);
 uint32_t sim_get_pinmux_init_count(void);
 uint32_t sim_get_comm_init_count(void);
 uint32_t sim_get_wdog_init_count(void);
+uint32_t sim_get_wdog_disable_count(void);
 uint32_t sim_get_irq_init_count(void);
 uint32_t sim_get_time_init_count(void);
 

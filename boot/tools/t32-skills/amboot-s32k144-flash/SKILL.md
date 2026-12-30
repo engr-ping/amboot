@@ -17,15 +17,15 @@ The script `scripts/flash_verify.cmm` is a strict-compatible TRACE32 PRACTICE sc
 | name | required | meaning | example |
 |---|---|---|---|
 | `image` | yes | absolute path of the `.elf` to program | `D:/.../amboot/boot/build/arm/amboot-pbl.elf` |
-| `vtor` | no | vector table base of the image (default `0x0`) | `0x0` for PBL, `0x8000` for APP0 |
-| `range` | no | flash range to erase/program (default `0x0--0x7FFFF`) | `0x8000--0x2FFFF` for APP0 |
+| `vtor` | no | vector table base of the image (default `0x0`) | `0x0` for PBL, `0xC000` for APP0 |
+| `range` | no | flash range to erase/program (default `0x0--0x7FFFF`) | `0xC000--0x6BFFF` for APP0 |
 | `noprog` | no | `"1"` = verify only, no programming (default `"0"`) | `"1"` |
 
 Example: `{ "image": "D:/500-project/101-pesionProject/amboot/boot/build/arm/amboot-pbl.elf", "noprog": "1" }`
 
 ## What it checks
 
-1. Flash configuration field `0x400..0x40F`: backdoor key, PFPROT, **FSEC = 0xFE (unsecure)**, FOPT, FEPROT, FDPROT.
+1. Flash configuration field `0x400..0x40F`: backdoor key, PFPROT, **FSEC = 0xFE (unsecure)**, **FOPT = 0x7F (P-Flash boot)**, FEPROT, FDPROT.
 2. Vector table at `vtor`: initial SP `0x20008000`, reset vector = `Reset_Handler | 1`.
 3. Full-image compare with `Data.LOAD /DIFF`. Read the AREA window: no difference lines = pass.
 

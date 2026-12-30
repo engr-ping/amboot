@@ -30,6 +30,7 @@ processor: S32K144
 package_id: S32K144_LQFP100
 mcu_data: PlatformSDK_S32K1_S32M24
 processor_version: 0.0.0
+external_user_signals: {}
  * BE CAREFUL MODIFYING THIS COMMENT - IT IS YAML SETTINGS FOR TOOLS ***********
  */
 /* clang-format on */
@@ -121,8 +122,9 @@ BOARD_InitPins:
 - pin_list:
   - {pin_num: '9', peripheral: CAN0, signal: can0_rx, pin_signal: PTE4, direction: INPUT}
   - {pin_num: '8', peripheral: CAN0, signal: can0_tx, pin_signal: PTE5, direction: OUTPUT, PS: state_1}
-  - {pin_num: '4', peripheral: PORTD, signal: 'port, 0', pin_signal: PTD0, direction: OUTPUT}
-  - {pin_num: '94', peripheral: PORTE, signal: 'port, 0', pin_signal: PTE0, direction: OUTPUT}
+  - {pin_num: '28', peripheral: PORTB, signal: 'port, 4', pin_signal: PTB4, direction: OUTPUT}
+  - {pin_num: '27', peripheral: PORTB, signal: 'port, 5', pin_signal: PTB5, direction: OUTPUT}
+  - {pin_num: '26', peripheral: PORTE, signal: 'port, 8', pin_signal: PTE8, direction: OUTPUT}
  * BE CAREFUL MODIFYING THIS COMMENT - IT IS YAML SETTINGS FOR TOOLS ***********
  */
 /* clang-format on */
@@ -133,9 +135,9 @@ BOARD_InitPins:
 /* Generate array of configured pin structures */
 Port_Ci_Port_Ip_PinSettingsConfig g_pin_mux_InitConfigArr_BOARD_InitPins[NUM_OF_CONFIGURED_PINS_BOARD_InitPins] = {
     {
-        .portBase        = IP_PORTD,
-        .gpioBase        = IP_PTD,
-        .pinPortIdx      = 0U,
+        .portBase        = IP_PORTB,
+        .gpioBase        = IP_PTB,
+        .pinPortIdx      = 4U,
         .pullConfig      = PORT_INTERNAL_PULL_NOT_ENABLED,
         .driveStrength   = PORT_DRIVE_STRENGTH_LOW,
         .passiveFilter   = (boolean)FALSE,
@@ -146,9 +148,9 @@ Port_Ci_Port_Ip_PinSettingsConfig g_pin_mux_InitConfigArr_BOARD_InitPins[NUM_OF_
         .initValue       = 0U,
     },
     {
-        .portBase        = IP_PORTE,
-        .gpioBase        = IP_PTE,
-        .pinPortIdx      = 0U,
+        .portBase        = IP_PORTB,
+        .gpioBase        = IP_PTB,
+        .pinPortIdx      = 5U,
         .pullConfig      = PORT_INTERNAL_PULL_NOT_ENABLED,
         .driveStrength   = PORT_DRIVE_STRENGTH_LOW,
         .passiveFilter   = (boolean)FALSE,
@@ -179,6 +181,19 @@ Port_Ci_Port_Ip_PinSettingsConfig g_pin_mux_InitConfigArr_BOARD_InitPins[NUM_OF_
         .mux             = PORT_MUX_ALT5,
         .lockRegister    = PORT_LOCK_REGISTER_DISABLED,
         .digitalFilter   = (boolean)FALSE,
+    },
+    {
+        .portBase        = IP_PORTE,
+        .gpioBase        = IP_PTE,
+        .pinPortIdx      = 8U,
+        .pullConfig      = PORT_INTERNAL_PULL_NOT_ENABLED,
+        .driveStrength   = PORT_DRIVE_STRENGTH_LOW,
+        .passiveFilter   = (boolean)FALSE,
+        .mux             = PORT_MUX_AS_GPIO,
+        .lockRegister    = PORT_LOCK_REGISTER_DISABLED,
+        .direction       = PORT_CI_PORT_PIN_OUT,
+        .digitalFilter   = (boolean)FALSE,
+        .initValue       = 0U,
     },
 };
 

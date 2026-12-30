@@ -21,7 +21,7 @@
 ;
 ; Arguments (key=value, all strings):
 ;   image   ELF file, absolute path, no spaces or quotes      (required)
-;   vtor    vector table base, e.g. 0x0 (PBL) or 0x8000 (APP) (default 0x0)
+;   vtor    vector table base, e.g. 0x0 (PBL) or 0xC000 (APP) (default 0x0)
 ;   range   flash range to erase/program                      (default 0x0--0x7FFFF)
 ;   noprog  1 = verify only, no programming                   (default 0)
 ;
@@ -102,7 +102,7 @@ ELSE
 )
 
 ; --------------------------------------------------------------------------------
-; Cold-start state: SP and PC from the image vector table, halted at Reset_Handler
+; Explicit debugger entry, not a test of hardware reset.
 ; (the BootROM may otherwise own the reset PC after a debugger reset)
 Register.Set SP Data.Long(D:&vtor)
 Register.Set PC ADDRESS.OFFSET(Var.ADDRESS(Reset_Handler))
@@ -128,8 +128,8 @@ GOSUB CheckLong
 &chk_name="FCF FSEC (0xFE = unsecure)"
 GOSUB CheckByte
 &chk_addr=0x40D
-&chk_val=0xFF
-&chk_name="FCF FOPT"
+&chk_val=0x7F
+&chk_name="FCF FOPT (P-Flash boot)"
 GOSUB CheckByte
 &chk_addr=0x40E
 &chk_val=0xFF

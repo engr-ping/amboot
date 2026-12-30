@@ -184,7 +184,7 @@ PBL 与每个 App 的链接脚本**必须**同时满足：
    - App 启动文件应把 `SCB->VTOR` 设置为自身槽位基址 `APP_N_BASE`，随后执行 `DSB/ISB`，确保中断向量跳转到 App 自己的向量表。
    - 跳转方 `boot_jump_to_app()` 在跳转前也会写 `VTOR = app_base`；App 启动代码再次设为同一值，作为防御。
 4. **SBL 链接**：SBL 链接地址固定为 `AMBOOT_SBL_BASE`（S32K144 为 `0x1FFF8000`），镜像起始为 SBL 函数表头（§9.2）；PBL 校验后以函数指针调用，不修改 VTOR。
-5. **极简 PBL 启动**：`SystemInit()` 置空或仅做 FPU 使能与必要 RAM 初始化；**禁止**配置 SCG/PCC/PORT/WDOG、使能 NVIC 中断或打开外设时钟，保证 C2。
+5. **极简 PBL 启动**：`SystemInit()` 置空或仅做 FPU 使能与必要 RAM 初始化；`main` 入口仅关闭看门狗（复位默认使能），其余禁止配置 SCG/PCC/PORT、使能 NVIC 中断或打开外设时钟，保证 C2。
 6. **栈顶**：PBL/App 栈顶统一落在 `0x20008000`（SRAM_U 末尾，向下增长），避免侵入 `0x20000000` 起始的 BootManager 保留区。
 
 ---
@@ -246,7 +246,7 @@ PBL 与每个 App 的链接脚本**必须**同时满足：
 - 仅使用 `attempt_count` 一个字段表达启动失败状态，不引入额外的“是否启动成功”布尔标志。
 - 正常跳转 App 前：`attempt_count = old + 1`（写入 `attempt_count` 与 `attempt_count_inv`），随后写入 `active_app_index`。
 - S32K144 App 完成硬件初始化、创建任务后返回 `main()` 启动 FreeRTOS。CAN 初始化、任务创建或堆分配失败，或调度器意外返回时，请求升级并复位回 PBL。
-- `Diag`（优先级 2）初始化 UDS，每轮调用看门狗喂狗接口、轮询 RTD CAN 并处理 UDS，然后阻塞 1 tick。该任务运行满 1 s 后调用一次 `amboot_app_boot_confirm()` → `attempt_count = 0`。`LED`（优先级 1）每 100 ms 翻转 PTD16，不负责启动确认。
+- `Diag`（优先级 2）初始化 UDS，每轮调用看门狗喂狗接口、轮询 RTD CAN 并处理 UDS，然后阻塞 1 tick。该任务运行满 1 s 后调用一次 `amboot_app_boot_confirm()` → `attempt_count = 0`。`LED`（优先级 1）每 2 s 轮换点亮 R（PTB4）→ G（PTB5）→ B（PTE8），低电平点亮，不负责启动确认。
 - App 由 FreeRTOS 独占 SysTick（48 MHz，1 kHz，重装值 47999），UDS S3 与 CAN 超时通过 `hal_time_get_ms()` 读取 OSAL 的内核时基。PBL 仍独立使用轮询式 SysTick。
 - 若 1 s 内发生 HardFault/看门狗复位/掉电，计数保持递增；下次 PBL 启动累计。
 - 达到 `AMBOOT_BOOT_MAX_ATTEMPTS = 3` 后，PBL 将当前槽位标记为耗尽并切换下一候选；无候选时进入刷写模式。
@@ -401,7 +401,7 @@ boot_main_step()
 - `hal_retention_prepare()`：仅配置复位后 SRAM 保留控制位，不初始化时钟/通信/看门狗等外设；
 - 可选 `boot_persist_load()`（仅当启用持久化且 RAM BootManager 无效时读取 Flash 并重建 RAM 镜像）。
 
-**禁止**在阶段 1 出现：`PCC->PCCn` 时钟门控、`SCG` 时钟源切换、`PORT->PCR` 引脚复用、FlexCAN/LPUART/LPSPI 等外设初始化、`NVIC_EnableIRQ`、WDOG 启动/配置/喂狗。主机模拟测试通过统计 `sim_get_clock_init_count()`、`sim_get_pinmux_init_count()`、`sim_get_comm_init_count()`、`sim_get_wdog_init_count()`、`sim_get_irq_init_count()`、`sim_get_time_init_count()` 在正常跳转路径均保持 0 来验证该约束。
+**禁止**在阶段 1 出现：`PCC->PCCn` 时钟门控、`SCG` 时钟源切换、`PORT->PCR` 引脚复用、FlexCAN/LPUART/LPSPI 等外设初始化、`NVIC_EnableIRQ`、WDOG 启动/配置/喂狗。唯一例外是 `boot_main()` 入口的 `hal_wdog_disable()`：S32K144 WDOG 复位后默认使能，不关闭会在 20 ms 启动窗口内复位 MCU。主机模拟测试通过统计 `sim_get_clock_init_count()`、`sim_get_pinmux_init_count()`、`sim_get_comm_init_count()`、`sim_get_wdog_init_count()`、`sim_get_irq_init_count()`、`sim_get_time_init_count()` 在正常跳转路径均保持 0，并用 `sim_get_wdog_disable_count()` 确认入口关闭看门狗恰好一次。
 
 ### 6.3 跳转契约
 
@@ -433,7 +433,7 @@ boot_main_step()
 | 3 | `hal_time_init()` | 启动毫秒时基（P2/S3/ISO-TP 超时与延迟） |
 | 4 | `hal_irq_init()` | 中断控制器配置（轮询实现可为空） |
 | 5 | `hal_comm_init()` | 初始化 CAN（经典 500 kbps；可选 CAN-FD）等诊断传输 |
-| 6 | `hal_wdog_init()` | 按需启动/配置看门狗（由 `AMBOOT_WDOG_ENABLE` 控制；默认仅保持不启用并安全喂狗） |
+| 6 | `hal_wdog_init()` | 按 `AMBOOT_WDOG_ENABLE` 配置看门狗：`0` 时关闭（PBL 入口已关闭过一次，此处幂等），`1` 时启动并配置；`hal_wdog_feed()` 在未启用时为空操作 |
 | 7 | `hal_flash_init()` | 初始化 Flash 控制器/驱动，为协议层后续擦写做准备 |
 
 随后由状态机进入 FLASH 状态：`boot_flash_mode_init()` 中调用 `boot_protocol_init()`，之后每 tick 执行 `boot_flash_mode_step()`（喂狗 `hal_wdog_feed()` 并执行 `boot_protocol_poll()`）。任何新增外设访问必须放在该初始化点之后；禁止在阶段 1 引入外设依赖。

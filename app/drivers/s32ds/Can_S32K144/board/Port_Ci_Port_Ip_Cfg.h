@@ -89,7 +89,7 @@ extern "C"{
 
 /*! @brief Definitions/Declarations for BOARD_InitPins Functional Group */
 /*! @brief User number of configured pins */
-#define NUM_OF_CONFIGURED_PINS_BOARD_InitPins 4
+#define NUM_OF_CONFIGURED_PINS_BOARD_InitPins 5
 
 #define PORT_START_SEC_CONFIG_DATA_UNSPECIFIED
 #include "Port_MemMap.h"

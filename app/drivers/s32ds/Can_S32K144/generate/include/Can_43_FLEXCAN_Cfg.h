@@ -178,16 +178,16 @@ extern "C"{
 /**
 *   @brief      Enable/Disable support Can_GetVersionInfo API
 */
-#define CAN_43_FLEXCAN_VERSION_INFO_API    (STD_OFF)
+#define CAN_43_FLEXCAN_VERSION_INFO_API    (STD_ON)
 
 /**
 *   @brief      Enable/Disable support Can_SetBaudrate API
 */
-#define CAN_43_FLEXCAN_SET_BAUDRATE_API    (STD_OFF)
+#define CAN_43_FLEXCAN_SET_BAUDRATE_API    (STD_ON)
 /**
 *   @brief      Enable/Disable support Can_AbortMb API
 */
-#define CAN_43_FLEXCAN_ABORT_MB_API    (STD_OFF)
+#define CAN_43_FLEXCAN_ABORT_MB_API    (STD_ON)
 
 /**
 *   @brief      Enable/Disable LPdu Callout Function
@@ -278,7 +278,7 @@ extern "C"{
 /**
 *   @brief      Can Rx Polling support
 */
-#define CAN_43_FLEXCAN_RX_POLLING_SUPPORT    (STD_ON)
+#define CAN_43_FLEXCAN_RX_POLLING_SUPPORT    (STD_OFF)
 
 /**
 *   @brief      Can Bus Off Polling support

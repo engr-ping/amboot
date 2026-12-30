@@ -3,57 +3,57 @@
 ; @Description:
 ;   Stand-alone script: open TRACE32 PowerView (S32K144, debug cable on J14),
 ;   then run this file. It will
-;     1. connect to the S32K144 over SWD (BootROM and watchdog disabled),
+;     1. connect to the S32K144 over SWD,
 ;     2. program the ELF into the P-Flash (only sectors the ELF touches) and
 ;        verify it: FCF/FSEC, vector table, full-image compare (Data.LOAD /DIFF),
-;     3. set PC/SP to the image Reset_Handler and the vector table SP,
+;     3. verify the hardware reset state against the PBL vectors at 0x0,
 ;     4. set an on-chip breakpoint at &BREAK and open the source/register windows.
-;   After verification, the target starts automatically from Reset_Handler.
+;   After verification, the PBL starts automatically and selects the APP.
 ;   Set &BREAK to stop at a function while debugging.
 ;
 ;   How to run:
 ;     PowerView: File > Run Script ... > select this file
-;     or PowerView command line: DO <path>\amboot_s32k144_flash_debug.cmm
+;     or PowerView command line: DO <path>\s32k144_flash_debug.cmm
 ;
-;   Settings: edit the block below (default = PBL from the CMake build).
-;     &ELF     image to debug/program (default: ../build/arm/amboot-pbl.elf, CMake target arm-pbl)
-;     &VTOR    vector table base of the image: 0x0 for PBL, 0x8000 for APP0
+;   Settings: edit the block below (default = combined PBL + APP0).
+;     &ELF      image to debug/program (default: ../build/output.elf)
+;     &boot_elf matching PBL symbols, loaded after verification
 ;     &RANGE   flash range to erase/program; only touched sectors are erased
 ;     &DOFLASH 1 = program + verify, 0 = debug only (no flash write)
 ;     &BREAK   function for the on-chip breakpoint ("" = none)
 ;
 ;   Notes:
 ;     - Mass erase is not used here: it would erase the PBL and the FCF.
-;     - The TRACE32 demo helper ~~/demo/arm/flash/s32k.cmm declares the flash.
+;     - s32k.cmm protects the FCF. Updating an old FOPT requires confirmation
+;       before programming. No cancels the entire operation.
+;     - On verification failure, see AREA or s32k144-last-failure.log next to the ELF.
 ; --------------------------------------------------------------------------------
 
 ENTRY &ELFARG
 
-LOCAL &scriptdir &ELF &VTOR &RANGE &DOFLASH &BREAK
+LOCAL &scriptdir &ELF &boot_elf &VTOR &RANGE &DOFLASH &BREAK
+LOCAL &update_fopt &failure_log
 GLOBAL &fails &chk_addr &chk_val &chk_name
 
 ; ---- settings ---------------------------------------------------------------------
 &scriptdir=OS.PPD()
 &ELF="&scriptdir/../build/output.elf"
+&boot_elf="&scriptdir/../build/boot/arm/amboot-pbl.elf"
 IF "&ELFARG"!=""
 (
-  &ELF="&ELFARG"
+  &ELF=STRing.Replace("&ELFARG","""","",0.)
+  &boot_elf=OS.FILE.JOINPATH(OS.FILE.PATH("&ELF"),"boot\arm\amboot-pbl.elf")
 )
-&VTOR=0x0
 &RANGE=0x0--0x7FFFF
 &DOFLASH=1
-;&BREAK=boot_main
+&BREAK=""
 ; ------------------------------------------------------------------------------------
 
 &fails=0
-PRINT "=== amboot S32K144 flash + verify + debug ==="
-PRINT "    image   : &ELF"
-;PRINT "    vtor    : &VTOR   range : &RANGE   flash : &DOFLASH   break : &BREAK"
-
 IF !OS.FILE.EXIST("&ELF")
 (
   PRINT %ERROR "[FAIL] image not found: &ELF"
-  PRINT %ERROR "       build the CMake target first: cmake --build boot/build --target arm-pbl"
+  PRINT %ERROR "       build the CMake target first: cmake --build app\build --target flash-images"
   PRINT %ERROR "       or edit &ELF above"
   ENDDO
 )
@@ -62,6 +62,11 @@ IF !OS.FILE.EXIST("&ELF")
 ; 1. connect
 WinCLEAR
 RESet
+AREA.Select A000
+AREA.CLEAR A000
+&failure_log=OS.FILE.JOINPATH(OS.FILE.PATH("&ELF"),"s32k144-last-failure.log")
+PRINT "=== amboot S32K144 flash + verify + debug ==="
+PRINT "    image   : &ELF"
 SYStem.RESet
 SYStem.CPU S32K144
 SYStem.CONFIG.DEBUGPORTTYPE SWD
@@ -71,38 +76,80 @@ SYStem.JtagClock CTCK 10MHz
 Trace.DISable
 SYStem.Up
 
-GOSUB DisableBootrom
-GOSUB DisableWatchdog
-
-; flash declaration (TRACE32 demo helper, declare only)
-DO ~~/demo/arm/flash/s32k PREPAREONLY
-
 ; --------------------------------------------------------------------------------
 ; 2. program (only sectors touched by the ELF are erased)
 IF (&DOFLASH==1)
 (
+  &update_fopt=FALSE()
+  IF (ADDRESS.OFFSET(ADDRESS.RANGE.BEGIN(D:&RANGE))==0)&&(ADDRESS.OFFSET(ADDRESS.RANGE.END(D:&RANGE))>=0xFFF)
+  (
+    ; Check the ELF in debugger memory before touching sector 0. Missing bytes must fail.
+    Data.Set VM:0x400--0x40F %Long 0x0
+    Data.LOAD.Elf "&ELF" VM:0x400--0x40F /NosYmbol /NoRegister
+    IF (Data.Long(VM:0x400)!=0xFFFFFFFF)||(Data.Long(VM:0x404)!=0xFFFFFFFF)||(Data.Long(VM:0x408)!=0xFFFFFFFF)||(Data.Long(VM:0x40C)!=0xFFFF7FFE)
+    (
+      PRINT %ERROR "[FAIL] missing or unexpected ELF FCF, 0x40C=" %HEX Data.Long(VM:0x40C) " expected 0xFFFF7FFE"
+      GOTO VerifyFailed
+    )
+    Data.ComPare D:0x400--0x40B VM:0x400
+    IF FOUND()||((Data.Long(D:0x40C)!=0xFFFFFFFE)&&(Data.Long(D:0x40C)!=0xFFFF7FFE))
+    (
+      PRINT %ERROR "[FAIL] unexpected target FCF, refusing to program. 0x40C=" %HEX Data.Long(D:0x40C)
+      GOTO VerifyFailed
+    )
+    IF Data.Byte(D:0x40D)==0xFF
+    (
+      DIALOG.YESNO "Update FOPT at 0x40D from 0xFF to 0x7F? This rewrites sector 0, preserving FSEC=0xFE. No cancels all programming."
+      ENTRY &update_fopt
+      IF !&update_fopt
+      (
+        PRINT "[STOP] FOPT update declined. No flash written."
+        ENDDO
+      )
+    )
+  )
+
+  ; The old image may boot into ROM. Use the helpers only for programming.
+  GOSUB DisableBootrom
+  GOSUB DisableWatchdog
+  DO ~~/demo/arm/flash/s32k PREPAREONLY
   PRINT "[INFO] programming &RANGE from &ELF"
   FLASH.ReProgram &RANGE
-  Data.LOAD.Elf "&ELF"
+  Data.LOAD.Elf "&ELF" /NoRegister
   FLASH.ReProgram OFF
+  IF &update_fopt
+  (
+    ; FLASH.ReProgram preserves 0x400..0x40F. Only patch the confirmed option byte.
+    FLASH.AUTO 0x400--0x40F /CENSORSHIP
+    Data.Set D:0x40D %Byte 0x7F
+    FLASH.AUTO OFF
+    Data.ComPare D:0x400--0x40F VM:0x400
+    IF FOUND()
+    (
+      PRINT %ERROR "[FAIL] FCF readback mismatch at " %HEX ADDRESS.OFFSET(TRACK.ADDRESS()) " before reset"
+      GOTO VerifyFailed
+    )
+    PRINT "[PASS] FOPT updated and FCF verified before reset"
+  )
   PRINT "[INFO] programming done, resetting target"
   SYStem.Down
   SYStem.Up
-  GOSUB DisableBootrom
-  GOSUB DisableWatchdog
 )
 ELSE
 (
   PRINT "[INFO] debug only: loading symbols, no flash write"
-  Data.LOAD.Elf "&ELF" /NoCODE
+  Data.LOAD.Elf "&ELF" /NoCODE /NoRegister
 )
 
 ; --------------------------------------------------------------------------------
-; 3. cold-start state: SP from the vector table, PC = Reset_Handler
-; (after a debugger reset the BootROM may own the PC, so set it explicitly)
-Register.Set SP Data.Long(D:&VTOR)
-Register.Set PC ADDRESS.OFFSET(Var.ADDRESS(Reset_Handler))
-PRINT "[INFO] PC = Reset_Handler, SP = vector table[0]"
+; 3. The combined ELF's Reset_Handler belongs to APP0, not the embedded PBL.
+PRINT "[INFO] reset PC=" %HEX Register(PC) " SP=" %HEX Register(SP) " RCM_SRS=" %HEX Data.Long(D:0x4007F008)
+PRINT "[INFO] Flash[0x40C]=" %HEX Data.Long(D:0x40C) " FTFC_FOPT=" %HEX Data.Byte(D:0x40020003) " RCM_SSRS=" %HEX Data.Long(D:0x4007F018)
+IF (Register(SP)!=Data.Long(D:0x0))||(Register(PC)<0x410)||(Register(PC)>=0xC000)||(Data.Long(D:0x4)!=(Register(PC)|1))
+(
+  PRINT %ERROR "[FAIL] reset did not halt at the PBL vectors: SP=" %HEX Data.Long(D:0x0) " reset=" %HEX Data.Long(D:0x4)
+  &fails=&fails+1
+)
 
 ; --------------------------------------------------------------------------------
 ; 4. verify
@@ -124,8 +171,8 @@ GOSUB CheckLong
 &chk_name="FCF FSEC (0xFE = unsecure)"
 GOSUB CheckByte
 &chk_addr=0x40D
-&chk_val=0xFF
-&chk_name="FCF FOPT"
+&chk_val=0x7F
+&chk_name="FCF FOPT (P-Flash boot)"
 GOSUB CheckByte
 &chk_addr=0x40E
 &chk_val=0xFF
@@ -136,7 +183,12 @@ GOSUB CheckByte
 &chk_name="FCF FDPROT"
 GOSUB CheckByte
 
-PRINT "[2] vector table at &VTOR"
+&VTOR=ADDRESS.OFFSET(sYmbol.SECADDRESS(.isr_vector))
+PRINT "[2] ELF vector table at &VTOR"
+&chk_addr=0x0
+&chk_val=0x20008000
+&chk_name="PBL initial SP"
+GOSUB CheckLong
 &chk_addr=&VTOR
 &chk_val=0x20008000
 &chk_name="initial SP (SRAM_U top)"
@@ -147,20 +199,35 @@ IF (Data.Long(D:&VTOR+4)==(ADDRESS.OFFSET(Var.ADDRESS(Reset_Handler))|1))
 )
 ELSE
 (
-  PRINT %ERROR "[FAIL] reset vector mismatch at &VTOR+4"
+  PRINT %ERROR "[FAIL] reset vector at &VTOR+4: read " %HEX Data.Long(D:&VTOR+4) " expected " %HEX (ADDRESS.OFFSET(Var.ADDRESS(Reset_Handler))|1)
   &fails=&fails+1
 )
 
-PRINT "[3] full-image compare (Data.LOAD /DIFF): no difference lines in the AREA window = PASS"
-Data.LOAD.Elf "&ELF" /DIFF
-
-IF (&fails==0)
+PRINT "[3] full-image compare (Data.LOAD /DIFF)"
+Data.LOAD.Elf "&ELF" /DIFF /NosYmbol /NoRegister
+IF FOUND()
 (
-  PRINT "=== PASS: automatic checks OK ==="
+  PRINT %ERROR "[FAIL] image differs from flash at " %HEX ADDRESS.OFFSET(TRACK.ADDRESS())
+  &fails=&fails+1
 )
-ELSE
+
+IF (&fails!=0)
 (
-  PRINT %ERROR "=== FAIL: &fails automatic check(s) failed, see above ==="
+  PRINT %ERROR "=== FAIL: " %DECimal &fails " automatic check(s) failed ==="
+  GOTO VerifyFailed
+)
+PRINT "=== PASS: automatic checks OK ==="
+
+; Resolve the APP's Reset_Handler before adding the PBL's same-named symbol.
+IF (&VTOR==0xC000)
+(
+  IF OS.FILE.EXIST("&boot_elf")
+  (
+    Data.LOAD.Elf "&boot_elf" /NoCODE /NoClear /NoRegister /NAME PBL
+    PRINT "[INFO] PBL symbols loaded from &boot_elf"
+  )
+  ELSE
+    PRINT "[WARN] PBL symbols not found: &boot_elf"
 )
 
 ; --------------------------------------------------------------------------------
@@ -174,8 +241,14 @@ IF ("&BREAK"!="")
 Mode.Hll
 List.auto
 Register.view
-PRINT "[INFO] starting target from Reset_Handler."
+PRINT "[INFO] starting from the hardware PBL reset entry."
 Go
+ENDDO
+
+VerifyFailed:
+AREA.view A000
+AREA.SAVE A000 "&failure_log"
+PRINT %ERROR "[FAIL] See AREA and &failure_log"
 ENDDO
 
 ; ================================================================================
@@ -190,7 +263,7 @@ CheckLong:
   )
   ELSE
   (
-    PRINT %ERROR "[FAIL] &chk_name : read " %HEX Data.Long(D:&chk_addr) " expected &chk_val"
+    PRINT %ERROR "[FAIL] &chk_name at &chk_addr : read " %HEX Data.Long(D:&chk_addr) " expected &chk_val"
     &fails=&fails+1
   )
   RETURN
@@ -204,7 +277,7 @@ CheckByte:
   )
   ELSE
   (
-    PRINT %ERROR "[FAIL] &chk_name : read " %HEX Data.Byte(D:&chk_addr) " expected &chk_val"
+    PRINT %ERROR "[FAIL] &chk_name at &chk_addr : read " %HEX Data.Byte(D:&chk_addr) " expected &chk_val"
     &fails=&fails+1
   )
   RETURN

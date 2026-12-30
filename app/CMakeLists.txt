@@ -117,6 +117,7 @@ set(FREERTOS_SOURCES
 set(PROJECT_SOURCES
     # Application
     app/App_Main.c
+    app/App_Led.c
 
     # The polling image uses RTD CanIf/FlexCAN, not the PC simulation stack.
     platform/Platform.c
@@ -140,8 +141,14 @@ set(PROJECT_SOURCES
 )
 
 # ---- Executable ----
+# App_Led.c uses the Dio RTD API, which needs the RTD/generate headers. Those
+# directories contain CanIf.h/Platform.h/*_Cfg.h that would shadow app headers,
+# so they are added only to this translation unit.
+set(S32DS_CAN_SRC_DIR ${CMAKE_CURRENT_SOURCE_DIR}/drivers/s32ds/Can_S32K144)
 set_source_files_properties(app/App_Main.c ${AMBOOT_DIR}/hal/pal/s32k144/mcal/hal_system_mcal.c PROPERTIES
     INCLUDE_DIRECTORIES "${AMBOOT_SDK_MCAL_DIR}/BaseNXP_TS_T40D2M30I0R0/header")
+set_source_files_properties(app/App_Led.c PROPERTIES
+    INCLUDE_DIRECTORIES "${AMBOOT_SDK_MCAL_DIR}/BaseNXP_TS_T40D2M30I0R0/header;${AMBOOT_SDK_MCAL_DIR}/BaseNXP_TS_T40D2M30I0R0/include;${AMBOOT_SDK_MCAL_DIR}/Platform_TS_T40D2M30I0R0/startup/include;${S32DS_CAN_SRC_DIR}/RTD/include;${S32DS_CAN_SRC_DIR}/generate/include")
 add_executable(output.elf ${PROJECT_SOURCES} ${FREERTOS_SOURCES} "${PBL_ARRAY}.c")
 target_link_libraries(output.elf PRIVATE s32ds_can)
 set_property(TARGET output.elf APPEND PROPERTY LINK_DEPENDS "${CMAKE_SOURCE_DIR}/platform/S32K144_App.ld")

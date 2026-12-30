@@ -3,7 +3,7 @@
 `` 是一个面向 Cortex-M / RISC-V MCU 的平台化 Bootloader 方案，提供：
 
 - **职责分离**：PBL（常驻 Flash）持有全部 UDS 服务；SBL 只提供 Flash 驱动与 Flash 表，独立编译、独立生成 BIN，经 PBL 下载到 RAM 后被调用；擦写 Flash 时不在被擦写的分区取指（C1、C9、C10）。
-- **零外设初始化的正常启动路径**：无升级需求时仅操作内核寄存器，不初始化时钟、引脚、通信、看门狗或中断（C2/C3）。
+- **零外设初始化的正常启动路径**：无升级需求时仅操作内核寄存器，不初始化时钟、引脚、通信或中断；唯一的外设访问是入口处关闭看门狗（复位默认使能，见 C2）。
 - **多 App 分区与优先级回退**：由 App 描述符表管理 APP0/APP1/APP2，连续启动失败 3 次后切换候选（C6/C7）。
 - **BootManager 共享区**：PBL 与 App 通过成对“值 + 反码”字段共享升级请求、当前 App 与尝试计数，抗撕裂写和随机 RAM（C4/C5）。
 - **UDS over ISO-TP**：支持会话控制、安全访问、读写/刷写服务与例程控制，默认经典 CAN 500 kbps，可选 CAN-FD。
@@ -124,7 +124,7 @@ App 固件有效性契约：在槽位末尾 4 字节（`slot_end - 4`）存放�
 | 编号 | 约束 | 设计落实 |
 |---|---|---|
 | C1 | **PBL 常驻 Flash，SBL 运行于 RAM** | Flash 擦写只由 RAM SBL 执行；PBL 不在执行 Flash 代码时擦写 Flash；SBL 固定链接到 `0x1FFF8000`（SRAM_L 16 KB） |
-| C2 | **正常启动路径零外设初始化** | 无升级请求且 App 有效时不触碰 PCC/SCG/PORT/CAN/WDOG/NVIC；只允许写内核寄存器（VTOR/MSP/IRQ 屏蔽）及 `hal_retention_prepare()` |
+| C2 | **正常启动路径零外设初始化** | 无升级请求且 App 有效时不触碰 PCC/SCG/PORT/CAN/NVIC；只允许写内核寄存器（VTOR/MSP/IRQ 屏蔽）及 `hal_retention_prepare()`；唯一例外是入口 `hal_wdog_disable()` 关闭复位默认使能的 WDOG，否则 WDOG 会在 20 ms 启动窗口内复位 MCU |
 | C3 | **外设初始化仅在刷写模式入口执行** | 所有外设配置集中在 `boot_flash_mode_init()`：`hal_clock_init`、`hal_pinmux_init`、`hal_time_init`、`hal_irq_init`、`hal_comm_init`、`hal_wdog_init`、`hal_flash_init` |
 | C4 | **控制标志必须双字** | BootManager 每个控制字段保存 `value` 与 `~value`；写顺序为反码 → DMB → 原值 → DMB；读取校验异或为 `0xFFFFFFFF` |
 | C5 | **启动失败计数用单字段** | 仅用 `attempt_count` 表示连续失败次数，跳转前递增，App 成功运行后清零；不引入第二个成功/失败标志 |
