@@ -10,13 +10,13 @@
 
 - [ ] 实现 `hal_flash_*`：确认扇区粒度、编程对齐、擦除/编程命令时序、擦写时取指约束（是否需要 RAM 执行）
 - [ ] 确定 PBL / APP 分区基址与大小（4 KB 或本芯片扇区对齐、互不重叠、位于 Flash 内），更新 PBL 启动候选配置宏与 SBL `src/svc/boot_table.c` 的 BootTable 条目
-- [ ] 确认 RAM 中可跨复位保留的区域（Retention 或备份域），确认 `BOOT_MGR` 地址与 PBL/App 双方链接脚本一致
+- [ ] 确认 RAM 中可跨复位保留的区域（Retention 或备份域），确认 `BM` 地址与 PBL/App 双方链接脚本一致
 - [ ] 确认 SBL 执行区满足取指性能要求（S32K144 使用 SRAM_L `0x1FFF8000`，16 KB）
-- [ ] 实现 `hal_set_vtor` / `hal_set_msp` / `hal_branch_to` 跳转契约
+- [ ] 实现 `hal_set_vtor` / `hal_jump_to_app` 跳转契约
 - [ ] 提供刷写模式外设初始化序列（`hal_clock_init`、`hal_pinmux_init`、`hal_time_init`、`hal_irq_init`、`hal_comm_init`、`hal_wdog_init`、`hal_flash_init`）
 - [ ] 验证正常启动路径下所有外设寄存器保持复位值（零外设初始化）
 - [ ] 提供 CRC32 与可选签名校验实现（可复用 `src/hal/pal/common/hal_crc_sw.c` 或覆盖为硬件 CRC）
-- [ ] 链接脚本双端保留 `BOOT_MGR`（`.boot_mgr` `NOLOAD`），启动文件不把 VTOR 写 0 后不恢复
+- [ ] 链接脚本双端保留 `BM`（`.bm` `NOLOAD`），启动文件不把 VTOR 写 0 后不恢复
 - [ ] 掉电场景启用持久化扇区，并实现 PBL 启动读取 / 复位前调用 RAM SBL 保存写回
 - [ ] 主机模拟测试全部通过；交叉编译 PBL 与 SBL 镜像并检查尺寸/向量表/链接地址
 
@@ -60,8 +60,8 @@
 #define AMBOOT_PERSIST_SIZE               0x00001000UL
 
 /* 共享 BootManager 区：PBL 与 App 链接脚本必须完全一致 */
-#define AMBOOT_BOOT_MGR_ADDR              0x20000000UL
-#define AMBOOT_BOOT_MGR_SIZE              64U
+#define AMBOOT_BM_ADDR              0x20000000UL
+#define AMBOOT_BM_SIZE              64U
 
 /* RAM 区域：按实际物理/ECC 区域分别声明 */
 #define AMBOOT_RAM_L_BASE                 0x1FFF8000UL
@@ -83,7 +83,7 @@
 
 注意事项：
 
-- `AMBOOT_BOOT_MGR_ADDR` 必须是链接脚本中 `BOOT_MGR` 区域的起始地址，长度固定 `AMBOOT_BOOT_MGR_SIZE = 64`；与 `src/svc/include/amboot/boot_manager.h` 中 `BootManager_t` 大小一致（含 `reset_response` 成对字段，`reserved[6]` 填充）。
+- `AMBOOT_BM_ADDR` 必须是链接脚本中 `BM` 区域的起始地址，长度固定 `AMBOOT_BM_SIZE = 64`；与 `src/svc/include/amboot/boot_manager.h` 中 `BootManager_t` 大小一致（含 `reset_response` 成对字段，`reserved[6]` 填充）。
 - `AMBOOT_PERSIST_ADDR/SIZE` 即使不启用持久化也要定义合法值（且不与 App 槽位重叠），因为 `app_table_init()` 会用它们校验槽位范围；若不使用持久化，可将该区域从 App 槽位之外保留。
 - `AMBOOT_APP_COUNT` 当前 `app_table.c` 支持最多 3 个槽位（APP0/APP1/APP2，且 `<= AMBOOT_MAX_APPS = 8`）；若需超过 3 个槽位，扩展 `app_table.c` 的静态表初始化并保持 `ambootcfg.h` 的 `AMBOOT_MAX_APPS` 限制。
 - `AMBOOT_RAM_L_*` / `AMBOOT_RAM_U_*` 等 RAM 区域需在 `hal_ram_range_valid()` 中逐区校验，不假设区域连续。
@@ -131,11 +131,10 @@
 | 接口 | 职责与约束 |
 |---|---|
 | `hal_disable_irq()` / `hal_enable_irq()` | 关/开全局中断（跳转前关闭）；正常路径允许调用 `hal_disable_irq()` |
-| `hal_set_vtor(uint32_t base)` | 设置向量表基址；Cortex-M 写 `SCB->VTOR = base`，随后由调用者 `hal_dmb(); hal_isb()` |
-| `hal_set_msp(uint32_t msp)` | 设置主栈指针（跳转前） |
-| `hal_branch_to(uint32_t pc)` | 跳转到复位入口（Thumb 位保持），`noreturn` |
+| `hal_set_vtor(uint32_t base)` | 设置向量表基址；Cortex-M 写 `SCB->VTOR = base` 并执行 DSB/ISB 屏障 |
+| `hal_jump_to_app(uint32_t msp, uint32_t pc)` | 原子设置 MSP/PSP 并跳转到复位入口（Thumb 位保持），`noreturn` |
 | `hal_system_reset(void)` | 系统复位（软复位/延迟复位），`noreturn` |
-| `hal_dmb()` / `hal_isb()` | 数据/指令同步屏障（Cortex-M 用 `__DMB()/__ISB()` 或内联汇编） |
+| `hal_isb()` | 指令同步屏障（Cortex-M 用 `__ISB()` 或内联汇编） |
 | `hal_retention_prepare(void)` | 在正常路径也可安全调用；仅配置跨复位 SRAM 保留控制位，不触碰其他外设。S32K144：软复位前清零 `SIM->CHIPCTL.SRAMU_RETEN`（bit20） |
 
 ### 3.3 时钟与引脚：`hal_clock.h` / `hal_pinmux.h`
@@ -232,7 +231,7 @@ boot/src/hal/pal/<platform>/
 - `hal_flash_sim.c`：`g_flash[AMBOOT_FLASH_SIZE]` 数组模拟擦除（写 `0xFF`）与编程（按位与，仅 1→0），未初始化时拒绝擦除/编程；`sim_flash_set/reset/ptr` 供测试注入与检查。
 - `hal_memory_sim.c`：`g_ram[]` 模拟 SRAM，`sim_ram_set/reset/ptr`。
 - `hal_comm_sim.c`：RX/TX 队列（深度 32），`sim_can_inject()` 注入测试帧，`sim_can_pop_tx()/sim_can_tx_count()` 检查响应；`hal_comm_init()` 与 $hal_comm_send/recv$ 记录初始化计数。
-- `hal_system_sim.c`：记录 `vtor/msp/pc`、复位次数、关中断次数；`hal_branch_to()`/`hal_system_reset()` 通过 hook 可观察控制流并进入死循环模拟不返回。
+- `hal_system_sim.c`：记录 `vtor/msp/pc`、复位次数、关中断次数；`hal_jump_to_app()`/`hal_system_reset()` 通过 hook 可观察控制流并进入死循环模拟不返回。
 - `hal_clock_sim.c`、`hal_pinmux_sim.c`（在 clock 文件内）、`hal_time_sim.c`、`hal_wdog_sim.c`、`hal_irq_sim.c`：记录初始化/喂狗计数，`sim_time_advance()` 推进毫秒时间；测试据此断言正常启动路径计数全为 0。
 - `hal_crc_sw.c`：复用软件 CRC。
 
@@ -240,9 +239,9 @@ boot/src/hal/pal/<platform>/
 
 ## 5. 链接脚本契约（PBL / App / SBL）
 
-### 5.1 共享 `BOOT_MGR` 区域
+### 5.1 共享 `BM` 区域
 
-PBL 与每个 App 的链接脚本都必须声明相同的 `BOOT_MGR` 区域，并以 `NOLOAD` 段承载 `g_boot_mgr`：
+PBL 与每个 App 的链接脚本都必须声明相同的 `BM` 区域，并以 `NOLOAD` 段承载 `g_bm`：
 
 ```ld
 MEMORY
@@ -250,27 +249,27 @@ MEMORY
   /* PBL: ORIGIN = AMBOOT_PBL_BASE；App N: ORIGIN = AMBOOT_APPn_BASE */
   FLASH (rx)   : ORIGIN = 0x00000000, LENGTH = 0xC000
   RAM         : ORIGIN = 0x20000040, LENGTH = 0x7FC0   /* 排除前 64B 共享区 */
-  BOOT_MGR (rw): ORIGIN = 0x20000000, LENGTH = 64
+  BM (rw): ORIGIN = 0x20000000, LENGTH = 64
 }
 
 SECTIONS
 {
-  .boot_mgr (NOLOAD) :
+  .bm (NOLOAD) :
   {
-    KEEP(*(.boot_mgr))
-  } > BOOT_MGR
+    KEEP(*(.bm))
+  } > BM
 
   .text : { ... } > FLASH
   .data : { ... } > RAM AT > FLASH
   .bss  : { ... } > RAM
-  /* 栈顶符号设为 0x20008000（向下增长），不得伸入 BOOT_MGR */
+  /* 栈顶符号设为 0x20008000（向下增长），不得伸入 BM */
   _estack = 0x20008000;
 }
 ```
 
 要点：
 
-- PBL 与 App 的 `BOOT_MGR` 必须 ORIGIN/LENGTH 完全一致；`g_boot_mgr` 位于 `.boot_mgr`，链接器不会在启动时对 `NOLOAD` 段清零。
+- PBL 与 App 的 `BM` 必须 ORIGIN/LENGTH 完全一致；`g_bm` 位于 `.bm`，链接器不会在启动时对 `NOLOAD` 段清零。
 - App 的 RAM 区域不能覆盖 `0x20000000..0x2000003F`；栈/堆同样排除。
 - PBL 的 `FLASH` 起点为 `AMBOOT_PBL_BASE`；App N 为对应 `AMBOOT_APPn_BASE`；SBL 固定链接到 `AMBOOT_SBL_BASE`（S32K144 为 `0x1FFF8000`，16 KB）。
 - 启动文件约定：PBL 保持复位默认 `VTOR = 0`；App 启动时设置 `SCB->VTOR = APP_N_BASE` 并 `DSB/ISB`；调用 SBL 不改写 VTOR。
@@ -340,7 +339,7 @@ cmake --build build --target arm-sbl
 | C1 PBL 在 Flash、SBL 在 RAM | 断点确认 SBL 代码位于 `0x1FFF8000..0x1FFFBFFF`；FTFC 忙时不取指 Flash；仅在 SBL 未加载时对 `FF00` 返回条件错误 |
 | C2 正常路径零外设初始化 | 8.1 的模拟计数为 0（WDOG 仅 disable 一次）+ 目标寄存器检查；PBL 启动文件审查（无 SCG/PCC/PORT/VTOR 写 0） |
 | C3 外设初始化集中 | 代码审查确认外设初始化只在 `boot_flash_mode_init()`（及 SBL 的刷写模式初始化）；阶段 1 无外设访问 |
-| C4 成对字段 | 测试构造原值/反码不匹配、撕裂值，验证 `boot_mgr_read_pair()` 拒绝、`boot_mgr_init_if_needed()` 修复；确认写入顺序反码→DMB→原值→DMB |
+| C4 成对字段 | 测试构造原值/反码不匹配、撕裂值，验证 `bm_read_pair()` 拒绝、`boot_state_ensure_initialized()` 修复；确认写入顺序反码→原值 |
 | C5 单 `attempt_count` | 审查 BootManager 无第二个成功/失败标志；测试跳转前计数 +1、App 确认清零、超过 3 修复为 0 |
 | C6 3 次失败停留 Bootloader | 模拟连续 3 次启动未确认，验证当前槽位耗尽、切换候选；全部耗尽时进入刷写模式；验证 `FF01` 重置计数 |
 | C7 多 App 优先级 | 配置多个有效 App，验证按索引从低到高选择；高优先级耗尽后回退；描述符重叠/越界/不齐/错误魔数时 `app_table_init()` 失败并进入刷写模式 |

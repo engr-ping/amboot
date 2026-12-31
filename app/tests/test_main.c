@@ -19,6 +19,7 @@
 #include "CanIf.h"
 #include "Com.h"
 #include "Uds.h"
+#include "amboot/amboot_app.h"
 #include "amboot/boot_manager.h"
 #include "hal/pal/sim/sim_board.h"
 
@@ -81,7 +82,7 @@ int main(void)
     printf("=== CAN/UDS Platform Integration Test ===\n\n");
 
     sim_reset_all();
-    boot_mgr_init();
+    bm_init();
     sim_set_control_hook(control_hook);
 
     /*------------------------------------------------------
@@ -186,10 +187,10 @@ int main(void)
 
         TEST_ASSERT(Uds_BootJump_GetFlag() == 0xAAu,
                     "Boot jump flag set to 0xAA after JumpToBoot");
-        TEST_ASSERT(boot_mgr_get_upgrade_request(&value) &&
+        TEST_ASSERT(amboot_boot_get_upgrade_request(&value) &&
                     value == AMBOOT_BOOT_REQ_UPGRADE,
                     "JumpToBoot sets BootManager upgrade request");
-        TEST_ASSERT(boot_mgr_get_reset_response(&value) &&
+        TEST_ASSERT(amboot_boot_get_reset_response(&value) &&
                     value == AMBOOT_BOOT_RESET_RSP_NONE,
                     "JumpToBoot stores no pending 0x51 response");
 
@@ -276,7 +277,7 @@ int main(void)
         uint32_t value = 0U;
 
         Uds_Init();
-        boot_mgr_init();
+        bm_init();
         MakeUdsFrame(&req, payload, sizeof(payload));
 
         Vhal_Can_InjectRx(0u, &req);
@@ -285,10 +286,10 @@ int main(void)
         /* After dispatch, ResetRequested should be true (set by handler) */
         TEST_ASSERT(Uds_ResetRequested == TRUE,
                     "Reset-request flag set by ECUReset handler");
-        TEST_ASSERT(boot_mgr_get_upgrade_request(&value) &&
+        TEST_ASSERT(amboot_boot_get_upgrade_request(&value) &&
                     value == AMBOOT_BOOT_REQ_UPGRADE,
                     "ECUReset sets BootManager upgrade request");
-        TEST_ASSERT(boot_mgr_get_reset_response(&value),
+        TEST_ASSERT(amboot_boot_get_reset_response(&value),
                     "ECUReset response field readable");
 #if UDS_RESET_RESPONSE_IN_BOOT
         TEST_ASSERT(value == AMBOOT_BOOT_RESET_RSP_HARD,

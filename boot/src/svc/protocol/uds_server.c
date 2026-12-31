@@ -3,7 +3,8 @@
 #include "svc/protocol/isotp.h"
 #include "svc/protocol/flash_service.h"
 #include "amboot/ambootcfg.h"
-#include "amboot/boot_manager.h"
+#include "amboot/amboot_app.h"
+#include "amboot/app_table.h"
 #include "amboot/sbl_loader.h"
 #include "hal/hal_flash.h"
 #include "hal/hal_system.h"
@@ -440,8 +441,8 @@ static void uds_control(const uint8_t *req, uint32_t len)
         const sbl_api_t *api = sbl_loader_api();
         uint32_t active;
         uint32_t attempts;
-        if ((api == 0) || (api->persist_save == 0) || !boot_mgr_get_active_app(&active) ||
-            !boot_mgr_get_attempt_count(&attempts) || (api->persist_save(active, attempts) != SBL_OK)) {
+        if ((api == 0) || (api->persist_save == 0) || !app_state_get_active_app(&active) ||
+            !app_state_get_attempt_count(&attempts) || (api->persist_save(active, attempts) != SBL_OK)) {
             uds_reject(req[0], NRC_GENERAL_PROGRAMMING_FAILURE);
             return;
         }
@@ -509,11 +510,11 @@ void uds_server_init(void)
                AMBOOT_CAN_EXTENDED != 0U, AMBOOT_CAN_FD_ENABLED != 0U);
     change_session(UDS_SF_DEFAULT);
     s_failed_keys = 0U;
-    if (boot_mgr_get_reset_response(&pending) &&
+    if (amboot_boot_get_reset_response(&pending) &&
         (pending >= AMBOOT_BOOT_RESET_RSP_HARD) && (pending <= AMBOOT_BOOT_RESET_RSP_SOFT)) {
         uint8_t response[] = { 0x51U, (uint8_t)pending };
         if (uds_send(response, sizeof(response))) {
-            boot_mgr_clear_reset_response();
+            amboot_boot_clear_reset_response();
         }
     }
 }

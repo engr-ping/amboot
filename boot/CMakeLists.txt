@@ -108,7 +108,7 @@ if(AMBOOT_BUILD_TESTS)
     target_link_libraries(amboot_host_pbl PRIVATE amboot_host_sbl)
 
     add_library(amboot_host_persist STATIC
-        ${HOST_PBL_CORE} ${HOST_SBL_PERSIST} ${HOST_SIM}
+        ${HOST_PBL_CORE} ${HOST_APP_SHARED} ${HOST_SBL_PERSIST} ${HOST_SIM}
     )
     target_include_directories(amboot_host_persist PUBLIC
         ${AMBOOT_INC_BSP} ${AMBOOT_INC_APP}

@@ -20,6 +20,9 @@ typedef enum {
  * result is AMBOOT_DECISION_JUMP.  Does not jump. */
 amboot_boot_decision_t boot_decide(uint32_t *app_index);
 
+/* Initialises or repairs the BootManager shared state. */
+void boot_state_ensure_initialized(void);
+
 /* PBL main: initialises the boot manager, then runs the 1 ms state-machine
  * loop forever.  It jumps to a valid application at the end of the window. */
 void boot_main(void);

@@ -9,7 +9,7 @@ MEMORY
 {
     FLASH (rx)  : ORIGIN = 0x0000C000, LENGTH = 0x00060000 - 8
     RAM   (rwx) : ORIGIN = 0x20000040, LENGTH = 0x00007FC0
-    BOOT_MGR (rw) : ORIGIN = 0x20000000, LENGTH = 0x00000040
+    BM (rw) : ORIGIN = 0x20000000, LENGTH = 0x00000040
 }
 
 ENTRY(Reset_Handler)
@@ -50,10 +50,10 @@ SECTIONS
         _ebss = .;
     } > RAM
 
-    .boot_mgr (NOLOAD) :
+    .bm (NOLOAD) :
     {
-        KEEP(*(.boot_mgr))
-    } > BOOT_MGR
+        KEEP(*(.bm))
+    } > BM
 
     _end = .;
     end = _end;

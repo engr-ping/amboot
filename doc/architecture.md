@@ -107,7 +107,7 @@
 
 - L3 核心通过 `hal/*.h` 声明的抽象接口访问硬件，不直接访问任何寄存器，也不 `#include` 平台芯片头文件（如 `S32K144.h`）。
 - L1 是接口头文件集合；具体实现位于 L2（`src/hal/pal/sim/`、`src/hal/pal/s32k144/`），由构建时选择的平台宏决定链接哪一份。
-- L4 只调用 L3 的 `flash_engine_*`、`sbl_loader_*`、`boot_mgr_*`、`boot_persist_*` 等接口与 L1 通信/时间接口。
+- L4 只调用 L3 的 `flash_engine_*`、`sbl_loader_*`、`amboot_boot_*`、`app_state_*`、`bm_*`、`boot_persist_*` 等接口与 L1 通信/时间接口。
 - App 侧只需集成 `boot_manager`/`amboot_app` 与 HAL 实现（以及自己的链接脚本），不依赖协议层。
 - 编译器扩展（`__attribute__`、内联汇编等）集中在 `src/svc/include/amboot/compiler.h` 与 PAL 中，核心保持 GCC/Clang 可编译（这是相对严格 MISRA-C:2012 的显式偏差）。
 
@@ -117,16 +117,16 @@
 
 | 层 | 模块/文件 | 职责 |
 |---|---|---|
-| L3 | `src/app/pbl/boot_main.c` | `boot_decide()` 纯决策：判断升级请求、选择候选、更新计数与当前 App；`boot_main()` 总入口；`boot_main_step()` 状态机；`boot_flash_mode_init()`/`boot_flash_mode_step()` 刷写入口；弱定义 `boot_protocol_init/poll` 便于无协议单元测试 |
-| L3 | `boot/src/svc/amboot/boot_manager.c`（App 侧为 `app/src/svc/amboot/boot_manager.c`） | 定义 `.boot_mgr` 段中的 `g_boot_mgr`；成对读写（反码优先 + DMB）；结构体有效性与逐字段修复；升级请求/当前 App/尝试计数/待发 `0x51` 响应访问 |
-| L3 | `src/app/pbl/app_table.c` | PBL 专用：静态 `g_app_table`（优先级顺序）；初始化校验（4 KB 对齐、范围、不与 PBL/持久化扇区重叠、槽位互不重叠）；签名与向量表校验；候选选择；RAM 耗尽位图 |
+| L3 | `src/app/pbl/boot_main.c` | `boot_decide()` 纯决策：判断升级请求、选择候选、更新计数与当前 App；`boot_state_ensure_initialized()` 负责共享区重建/逐字段修复；`boot_main()` 总入口；`boot_main_step()` 状态机；`boot_flash_mode_init()`/`boot_flash_mode_step()` 刷写入口；弱定义 `boot_protocol_init/poll` 便于无协议单元测试 |
+| L3 | `boot/src/svc/amboot/boot_manager.c`（App 侧为 `app/src/svc/amboot/boot_manager.c`） | 只定义 `.bm` 段中的 `g_bm`，提供底层成对读写（反码优先）、结构体魔数有效性与 `bm_init()`；不包含任何业务字段语义或修复策略 |
+| L3 | `src/app/pbl/app_table.c` | PBL 专用：静态 `g_app_table`（优先级顺序）；初始化校验（4 KB 对齐、范围、不与 PBL/持久化扇区重叠、槽位互不重叠）；签名与向量表校验；候选选择；RAM 耗尽位图；`app_state_*` 负责当前 App/尝试计数读写及修复 |
 | L3/SBL | `src/svc/boot_table.c` | SBL 专用：内嵌 `BootTable`，定义 SBL 允许擦写的 Flash 段；提供表有效性、条目查找和地址范围匹配；PBL 不链接该文件 |
-| L3 | `src/app/pbl/boot_jump.c` | 再次校验 App 向量表（MSP/PC），关中断、写 VTOR、DMB/ISB、设 MSP、跳转；不初始化任何外设 |
+| L3 | `src/app/pbl/boot_jump.c` | 再次校验 App 向量表（MSP/PC），关中断、写 VTOR（含屏障）、设 MSP、跳转；不初始化任何外设 |
 | L3 | `src/drv/src/drv/sbl/flash_engine.c` | Flash 访问范围策略：只允许 App 槽位擦写，PBL 与持久化扇区保护；擦除扇区对齐；编程 8 字节对齐；校验/CRC 分块；`flash_engine_mark_app_valid()` 写有效短语 |
 | L3 | `src/app/pbl/sbl_loader.c` | 接收 SBL 镜像到 SRAM_L 执行窗口；顺序写校验；CRC 与函数表头校验；校验后交由 SBL 函数表调用（不跳转） |
 | L3 | `src/app/pbl/boot_persist.c` | 可选持久化镜像（默认关闭）：有效性校验、读到 RAM 镜像、从 RAM SBL 保存、擦除 |
 | L3 | `src/svc/crc32.c` | 软件按位 CRC32（IEEE 802.3 反射多项式 `0xEDB88320`），代码体积小、无查表 |
-| L3 | `boot/src/svc/amboot/amboot_app.c`（App 侧为 `app/src/svc/amboot/amboot_app.c`） | App 侧 `amboot_app_boot_confirm()`（清零 `attempt_count`）、`amboot_app_request_upgrade()`（置升级请求并清除待发响应）与 `amboot_app_request_reset_to_boot()`（置升级请求并登记延迟 `0x51 <sub>`） |
+| L3 | `boot/src/svc/amboot/amboot_app.c`（App 侧为 `app/src/svc/amboot/amboot_app.c`） | 升级请求/待发 `0x51` 响应语义：`amboot_boot_*` 读写、`amboot_boot_repair()`、`amboot_app_boot_confirm()`（清零 `attempt_count`）、`amboot_app_request_upgrade()` 与 `amboot_app_request_reset_to_boot()` |
 | L4 | `src/svc/protocol/isotp.c` | ISO 15765-2 传输层：单帧/首帧/连续帧/流控；接收非阻塞状态机；发送阻塞；经典 CAN 与 CAN-FD |
 | L4 | `src/svc/protocol/flash_service.c` | 下载会话状态：RequestDownload 参数、TransferData 8 字节短语暂存与补齐、完整性/CRC 校验、擦除与例程动作 |
 | L4 | `src/svc/protocol/uds_server.c` | UDS 服务分发、会话与安全状态、S3 定时、负响应/NRC 0x78、延迟动作（复位） |
@@ -164,7 +164,7 @@
 
 | 区域 | 地址（S32K144） | 大小 | 属性 |
 |---|---|---|---|
-| BootManager 共享区 | `0x20000000`（SRAM_U 头部） | 64 B | `.boot_mgr` `NOLOAD`；PBL 与 App 双方链接脚本共同保留，复位后 SRAM_U 保留 |
+| BootManager 共享区 | `0x20000000`（SRAM_U 头部） | 64 B | `.bm` `NOLOAD`；PBL 与 App 双方链接脚本共同保留，复位后 SRAM_U 保留 |
 | SBL 执行区 | `0x1FFF8000`（SRAM_L 内） | 16 KB（`0x4000`） | 仅刷写模式使用；PBL 通过 UDS 接收写入后调用 SBL，SBL 不被跳转接管 |
 | SRAM_L 其余 | `0x1FFFC000`–`0x1FFFFFFF` | 16 KB | PBL/App 可用；SBL 不用区域不得覆盖 |
 | SRAM_U 其余 | `0x20000040`–`0x20007FFF` | — | PBL/App 栈、堆、通信缓冲；栈顶 `0x20008000` |
@@ -177,7 +177,7 @@
 
 PBL 与每个 App 的链接脚本**必须**同时满足：
 
-1. **共享区保留**：声明相同的 `BOOT_MGR` 内存区域（ORIGIN `0x20000000`，LENGTH `64`），并把 `g_boot_mgr` 放入 `NOLOAD` 的 `.boot_mgr` 段；该区域必须从 `.bss`、`.data`、栈和堆中排除，且 PBL 与 App 都不对其进行启动清零。
+1. **共享区保留**：声明相同的 `BM` 内存区域（ORIGIN `0x20000000`，LENGTH `64`），并把 `g_bm` 放入 `NOLOAD` 的 `.bm` 段；该区域必须从 `.bss`、`.data`、栈和堆中排除，且 PBL 与 App 都不对其进行启动清零。
 2. **各自 Flash 起点**：PBL 的 `FLASH ORIGIN = AMBOOT_PBL_BASE (0x00000000)`；App N 的 `FLASH ORIGIN = APP_N_BASE`（`0xC000`/`0x6C000`/`0x75000`），可用长度为槽位大小减 8 字节。
 3. **启动文件 VTOR 约定**：
    - PBL 启动文件**不得改写 `SCB->VTOR`**，也不得在清零后不恢复；复位默认 VTOR=0 即 PBL 向量表基址。
@@ -193,13 +193,13 @@ PBL 与每个 App 的链接脚本**必须**同时满足：
 
 ### 4.1 结构与字段
 
-`BootManager_t` 固定 64 字节（`AMBOOT_BOOT_MGR_SIZE = 64`），通过 `__attribute__((section(".boot_mgr"), used))` 定义 `g_boot_mgr`：
+`BootManager_t` 固定 64 字节（`AMBOOT_BM_SIZE = 64`），通过 `__attribute__((section(".bm"), used))` 定义 `g_bm`：
 
 | 偏移 | 字段 | 说明 |
 |---|---|---|
 | `0x00` | `struct_magic` / `struct_magic_inv` | 结构有效标志，魔数 `0xA5A55A5A`；最后发布 |
 | `0x08` | `upgrade_request` / `upgrade_request_inv` | 升级请求：`AMBOOT_BOOT_REQ_NONE (0x0)` 或 `AMBOOT_BOOT_REQ_UPGRADE (0x5A5AA5A5)` |
-| `0x10` | `active_app_index` / `active_app_index_inv` | 当前尝试的 App 索引；无效值 `AMBOOT_BOOT_MGR_INVALID_APP (0xFFFFFFFF)` |
+| `0x10` | `active_app_index` / `active_app_index_inv` | 当前尝试的 App 索引；无效值 `AMBOOT_BM_INVALID_APP (0xFFFFFFFF)` |
 | `0x18` | `attempt_count` / `attempt_count_inv` | 唯一失败计数，范围 `0..3` |
 | `0x20` | `reset_response` / `reset_response_inv` | 复位进入刷写模式后由 PBL 补发的 `0x11` 正响应子功能：`AMBOOT_BOOT_RESET_RSP_NONE (0)` / `HARD (1)` / `KEY_OFF_ON (2)` / `SOFT (3)`；无待发响应为 `NONE` |
 | `0x28` | `reserved[6]` | 填充至 64 字节，防止结构体尺寸漂移 |
@@ -214,31 +214,37 @@ PBL 与每个 App 的链接脚本**必须**同时满足：
 (value ^ inverse) == 0xFFFFFFFF
 ```
 
-写入顺序（`boot_mgr_write_pair()`）：
+写入顺序（`bm_write_pair()`）：
 
 ```text
 1. *inv = ~value;
-2. DMB (hal_dmb());
-3. *field = value;
-4. DMB (hal_dmb());
+2. *field = value;
 ```
 
-**先写反码、再屏障、最后写原值、再屏障**。若写入过程中掉电或发生撕裂写，读者观察到原值与反码不匹配即拒绝该字段。读取顺序为读原值 → DMB → 读反码 → DMB → 校验异或；校验失败返回 `false`，不输出被污染的值。
+**先写反码、再写原值**。若写入过程中掉电或发生撕裂写，读者观察到原值与反码不匹配即拒绝该字段。读取顺序为读原值 → 读反码 → 校验异或；校验失败返回 `false`，不输出被污染的值。
 
-### 4.3 初始化与修复逻辑
+### 4.3 业务语义归属与修复逻辑
 
-- `boot_mgr_init()`：写入默认值（`upgrade_request = NONE`、`active_app_index = INVALID`、`attempt_count = 0`、`reset_response = NONE`、清零 `reserved`），**最后**写入并发布 `struct_magic/struct_magic_inv`。只有结构魔数有效才认为整个结构已初始化，避免读到初始化一半的内容。
-- `boot_mgr_init_if_needed()`：
-  - 若 `boot_mgr_is_valid()` 为假（魔数对无效或原/反码不匹配），调用 `boot_mgr_init()` 全量重建。
-  - 若结构有效，则逐字段修复：
+`boot_manager` 只提供 `bm_write_pair()` / `bm_read_pair()` / `bm_is_valid()` / `bm_init()`；字段业务含义由使用方定义，共享布局与魔数契约保留在 `boot_manager.h`，业务常量分别位于：
+
+- `boot_manager.h`：`AMBOOT_BOOT_REQ_*` 等升级请求共享值和 `AMBOOT_BM_INVALID_APP`；
+- `amboot_app.h`：`AMBOOT_BOOT_RESET_RSP_*`，以及 `amboot_boot_*` 升级请求/待发响应访问与 `amboot_boot_repair()`；
+- `app_table.h`：`AMBOOT_MAX_APPS`、`AMBOOT_BOOT_MAX_ATTEMPTS`，以及 `app_state_*` 当前 App/尝试计数访问与 `app_state_repair()`。
+
+初始化与修复：
+
+- `bm_init()`：写入默认值（`upgrade_request = NONE`、`active_app_index = INVALID`、`attempt_count = 0`、`reset_response = NONE`、清零 `reserved`），**最后**写入并发布 `struct_magic/struct_magic_inv`。只有结构魔数有效才认为整个结构已初始化，避免读到初始化一半的内容。
+- `boot_state_ensure_initialized()`（PBL `boot_main`）：
+  - 若 `bm_is_valid()` 为假（魔数对无效或原/反码不匹配），调用 `bm_init()` 全量重建。
+  - 若结构有效，则调用 `amboot_boot_repair()` 与 `app_state_repair()` 逐字段修复：
     - 某字段原/反码不匹配 → 写回该字段安全默认值；
     - `upgrade_request` 为 `NONE`/`UPGRADE` 之外的未知值 → 重置为 `NONE`；
-    - `active_app_index` 不是 `INVALID` 且 `>= AMBOOT_APP_COUNT` → 重置为 `INVALID`；
+    - `active_app_index` 不是 `INVALID` 且 `>= AMBOOT_MAX_APPS` → 重置为 `INVALID`；
     - `attempt_count > AMBOOT_BOOT_MAX_ATTEMPTS (3)` → 重置为 `0`；
     - `reset_response` 不属于 `NONE/HARD/KEY_OFF_ON/SOFT`，或 `upgrade_request` 不是 `UPGRADE`（待发响应只对进入刷写模式有意义）→ 重置为 `NONE`。
   - 任何不满足约束的字段都不被信任，只做定点修复，不触碰其他有效字段。
-- `boot_mgr_clear_upgrade_request()` 同时清除 `reset_response`，避免残留的 `0x51` 在后续无关的刷写模式启动时被误发。
-- **App 请求升级**：发布请求前先调用 `boot_mgr_init_if_needed()`。调试器直接启动 App 时，PBL 可能尚未初始化共享区；若结构魔数无效，下一次复位时 PBL 会重建整个结构，丢失刚写入的升级请求。已有有效的启动槽位和计数不变。
+- `amboot_boot_clear_upgrade_request()` 同时清除 `reset_response`，避免残留的 `0x51` 在后续无关的刷写模式启动时被误发。
+- **App 请求升级**：`amboot_app_request_reset_to_boot()` / `amboot_app_request_upgrade()` 发布请求前，若 `bm_is_valid()` 为假则先 `bm_init()`。调试器直接启动 App 时，PBL 可能尚未初始化共享区；若结构魔数无效，下一次复位时 PBL 会重建整个结构，丢失刚写入的升级请求。已有有效的启动槽位和计数不变。
 - **`0x51 <sub>` 响应归属**：App 在编程会话中收到 `11 02` 后先保存 `reset_response = 2`，再置 `upgrade_request = UPGRADE` 并软复位。PBL 进入刷写模式完成通信初始化后由 `uds_server_init()` 发送 `51 02`，发送成功后清除待发字段。`11 01/03` 可配置为 App 自行响应。抑制正响应或 `31 01 00 80` JumpToBoot 时不保存待发响应。
 
 ### 4.4 单字段失败计数（C5）
@@ -323,8 +329,8 @@ typedef struct {
 
 ```text
 app_select_candidate(index, attempt_count):
-    active = boot_mgr_get_active_app()
-    stored = boot_mgr_get_attempt_count()
+    active = app_state_get_active_app()
+    stored = app_state_get_attempt_count()
     for i in 0 .. AMBOOT_APP_COUNT-1:          # 按优先级从高到低
         if !enabled[i]: continue
         if g_exhausted[i]: continue
@@ -346,8 +352,8 @@ boot_decide():
         if cnt >= 3:
             app_mark_exhausted(idx)
             continue                           # 尝试下一候选
-        boot_mgr_set_attempt_count(cnt + 1)
-        boot_mgr_set_active_app(idx)
+        app_state_set_attempt_count(cnt + 1)
+        app_state_set_active_app(idx)
         *app_index = idx
         return JUMP
 ```
@@ -368,8 +374,8 @@ boot_decide():
 ```text
 boot_main()
   │
-  ├─ if !boot_mgr_is_valid():  if AMBOOT_PERSIST_ENABLED: boot_persist_load()
-  ├─ boot_mgr_init_if_needed(); hal_retention_prepare()
+  ├─ if !bm_is_valid():  if AMBOOT_PERSIST_ENABLED: boot_persist_load()
+  ├─ boot_state_ensure_initialized(); hal_retention_prepare()
   │
   └─ for (;;) {                                          # 1 ms 主循环
         boot_main_step();                                # 状态机，一次一个 tick
@@ -396,8 +402,8 @@ boot_main_step()
 
 - 读写 RAM 中的 BootManager；
 - 只读 Flash（读取 App 向量表、签名、可选持久化镜像）；
-- 写 BootManager（成对字段）；调用 `hal_dmb()`/`hal_isb()`（内存屏障实现）；
-- 写内核寄存器：屏蔽 IRQ、设置 `SCB->VTOR`、设置 MSP、跳转分支（`hal_disable_irq`、`hal_set_vtor`、`hal_set_msp`、`hal_branch_to`）；
+- 写 BootManager（成对字段）；`hal_set_vtor()` 内部执行 DSB/ISB 屏障；
+- 写内核寄存器：屏蔽 IRQ、设置 `SCB->VTOR`、切换 MSP 并跳转分支（`hal_disable_irq`、`hal_set_vtor`、`hal_jump_to_app`）；
 - `hal_retention_prepare()`：仅配置复位后 SRAM 保留控制位，不初始化时钟/通信/看门狗等外设；
 - 可选 `boot_persist_load()`（仅当启用持久化且 RAM BootManager 无效时读取 Flash 并重建 RAM 镜像）。
 
@@ -410,9 +416,7 @@ boot_main_step()
 1. 再次读取并校验槽位向量表：MSP 8 字节对齐且指向合法 RAM；PC 为 Thumb 地址且位于该槽位范围。
 2. `hal_disable_irq()` 屏蔽中断。
 3. `hal_set_vtor(desc->base_addr)` 设置 App 向量表基址。
-4. `hal_dmb(); hal_isb();` 保证 VTOR 生效。
-5. `hal_set_msp(msp)` 切换到 App 栈。
-6. `hal_branch_to(pc)` 跳转到 App 复位入口（不返回）。
+4. `hal_jump_to_app(msp, pc)` 通过裸汇编原子地设置 App 的 MSP/PSP 并跳转到 App 复位入口（不返回），避免切换 MSP 后在 App 栈上执行 C 调用/栈帧。
 
 跳转前不初始化、也不“关闭”任何外设时钟，因为 PBL 正常路径从未打开任何外设时钟。若向量表校验失败则返回负值，`boot_main()` 落入刷写模式等待修复。
 
@@ -529,8 +533,8 @@ typedef struct {
 
 规则：
 
-- `boot_persist_is_valid()` 校验魔数对、两个字段的原/反码对，并检查索引/计数在合法范围（`active` 为有效索引 `< AMBOOT_APP_COUNT` 或 `AMBOOT_BOOT_MGR_INVALID_APP`、`attempt <= 3`）。
-- `boot_persist_load()` 仅在 `boot_main()` 发现 RAM BootManager 无效时调用：先 `boot_mgr_init()`，再恢复 `active_app_index`、`attempt_count`，并清除 `upgrade_request`。
+- `boot_persist_is_valid()` 校验魔数对、两个字段的原/反码对，并检查索引/计数在合法范围（`active` 为有效索引 `< AMBOOT_APP_COUNT` 或 `AMBOOT_BM_INVALID_APP`、`attempt <= 3`）。
+- `boot_persist_load()` 仅在 `boot_main()` 发现 RAM BootManager 无效时调用：先 `bm_init()`，再通过 `app_state_set_*` 恢复 `active_app_index`、`attempt_count`，并通过 `amboot_boot_set_upgrade_request()` 清除 `upgrade_request`。
 - `boot_persist_save()` 擦除并编程持久化扇区镜像；由 SBL 实现，**只通过 SBL 函数表调用**（PBL 在 `0x11` 复位前请求保存），绝不在 PBL 正常路径或 App 中直接执行。
 - `boot_persist_erase()` 为 SBL 函数，仅在需要重新同步或清除时由 PBL 请求。
 - App 只清 RAM 中的 `attempt_count`；Flash 镜像的同步推迟到下次 PBL 启动（读取）或 SBL 保存时执行。禁止 App 直接擦写持久化扇区。
@@ -645,7 +649,7 @@ UDS 服务端只在 PBL 中实现（C9）；SBL 不链接任何 UDS 代码。S32
 | 连续 3 次启动失败 | `attempt_count == 3`；PBL 标记当前槽位耗尽并尝试下一优先级候选；全部耗尽或无效则停留刷写模式 |
 | 升级中途掉电 | 若软复位 `upgrade_request` 在 SRAM 保留区仍有效（启持久化则从 Flash 恢复），PBL 重启后直接进入刷写模式等待重新传输；未写完的 App 槽位签名仍无效或保持旧有效签名（由擦除时机保证） |
 | 刷写完成复位 | PBL 在 `FF01`（App 模式）经 SBL `mark_app_valid()` 标记 App 有效，清 `upgrade_request`、清 `attempt_count`；复位后 PBL 正常路径跳转新 App |
-| BootManager 反码不匹配/未初始化 | 视为未初始化；`boot_mgr_init_if_needed()` 重建或逐字段修复，不信任损坏字段；启用持久化且 RAM 无效时尝试从持久化扇区恢复 |
+| BootManager 反码不匹配/未初始化 | 视为未初始化；`boot_state_ensure_initialized()` 调用 `bm_init()` 重建，或由 `amboot_boot_repair()`/`app_state_repair()` 逐字段修复，不信任损坏字段；启用持久化且 RAM 无效时尝试从持久化扇区恢复 |
 | 无有效 App 或描述符表配置非法 | 不跳转，进入刷写模式等待上位机下发 SBL + App |
 | 向量表非法（MSP/PC 越界或未对齐） | 该槽位不计入候选；若是 SBL 镜像则校验失败可重传 |
 | 固件下载中目标地址越界/试图擦写 PBL 或持久化扇区 | PBL 先做地址与段检查，SBL 同样拒绝并返回错误码；PBL 把错误映射为 UDS 负响应（requestOutOfRange、conditionsNotCorrect 等） |

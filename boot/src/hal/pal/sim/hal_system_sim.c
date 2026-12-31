@@ -25,13 +25,9 @@ void hal_set_vtor(uint32_t base)
     s_last_vtor = base;
 }
 
-void hal_set_msp(uint32_t msp)
+void hal_jump_to_app(uint32_t msp, uint32_t pc)
 {
     s_last_msp = msp;
-}
-
-void hal_branch_to(uint32_t pc)
-{
     s_last_pc = pc;
     if (s_hook != 0) {
         s_hook(pc, false);
@@ -48,13 +44,6 @@ void hal_system_reset(void)
     }
     for (;;) {
     }
-}
-
-void hal_dmb(void)
-{
-#if defined(__GNUC__) || defined(__clang__)
-    __asm__ volatile ("" ::: "memory");
-#endif
 }
 
 void hal_isb(void)

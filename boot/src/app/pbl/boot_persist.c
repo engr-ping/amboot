@@ -6,6 +6,8 @@
  */
 #include "amboot/boot_persist.h"
 #include "amboot/ambootcfg.h"
+#include "amboot/amboot_app.h"
+#include "amboot/app_table.h"
 #include "amboot/boot_manager.h"
 #include "hal/hal_flash.h"
 
@@ -30,7 +32,7 @@ bool boot_persist_is_valid(void)
             boot_persist_pair_valid(image.attempt_count,
                                     image.attempt_count_inv) &&
             ((image.active_app_index < AMBOOT_APP_COUNT) ||
-             (image.active_app_index == AMBOOT_BOOT_MGR_INVALID_APP)) &&
+             (image.active_app_index == AMBOOT_BM_INVALID_APP)) &&
             (image.attempt_count <= AMBOOT_BOOT_MAX_ATTEMPTS)) {
             valid = true;
         }
@@ -50,10 +52,10 @@ bool boot_persist_load(void)
 
     if (boot_persist_is_valid() &&
         (hal_flash_read(AMBOOT_PERSIST_ADDR, (uint8_t *)&image, sizeof(image)) == 0)) {
-        boot_mgr_init();
-        (void)boot_mgr_set_active_app(image.active_app_index);
-        (void)boot_mgr_set_attempt_count(image.attempt_count);
-        (void)boot_mgr_set_upgrade_request(AMBOOT_BOOT_REQ_NONE);
+        bm_init();
+        (void)app_state_set_active_app(image.active_app_index);
+        (void)app_state_set_attempt_count(image.attempt_count);
+        (void)amboot_boot_set_upgrade_request(AMBOOT_BOOT_REQ_NONE);
         loaded = true;
     }
 

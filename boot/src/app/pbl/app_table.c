@@ -198,6 +198,10 @@ bool app_image_vector_valid(uint32_t index, uint32_t image_size)
     if (!hal_ram_range_valid(msp - 4U, 4U)) {
         return false;
     }
+    if ((msp > AMBOOT_BM_ADDR) &&
+        (msp <= (AMBOOT_BM_ADDR + AMBOOT_BM_SIZE))) {
+        return false;
+    }
 
     if ((pc & 1UL) == 0UL) {
         return false;
@@ -229,7 +233,7 @@ bool app_is_valid(uint32_t index)
 int32_t app_select_candidate(uint32_t *index, uint32_t *attempt_count)
 {
     uint32_t i;
-    uint32_t active = AMBOOT_BOOT_MGR_INVALID_APP;
+    uint32_t active = AMBOOT_BM_INVALID_APP;
     uint32_t stored_count = 0U;
     bool active_valid;
     bool count_valid;
@@ -239,8 +243,8 @@ int32_t app_select_candidate(uint32_t *index, uint32_t *attempt_count)
         return -1;
     }
 
-    active_valid = boot_mgr_get_active_app(&active);
-    count_valid = boot_mgr_get_attempt_count(&stored_count);
+    active_valid = app_state_get_active_app(&active);
+    count_valid = app_state_get_attempt_count(&stored_count);
 
     for (i = 0U; i < AMBOOT_APP_COUNT; i++) {
         if (g_app_table[i].enabled == 0U) {
@@ -297,6 +301,92 @@ void app_table_reset_exhausted(void)
 
     for (i = 0U; i < AMBOOT_APP_COUNT; i++) {
         g_exhausted[i] = 0U;
+    }
+}
+
+bool app_state_get_active_app(uint32_t *index)
+{
+    return bm_read_pair(&g_bm.active_app_index,
+                              &g_bm.active_app_index_inv,
+                              index);
+}
+
+bool app_state_set_active_app(uint32_t index)
+{
+    bool ok = false;
+
+    if ((index == AMBOOT_BM_INVALID_APP) || (index < AMBOOT_MAX_APPS)) {
+        bm_write_pair(&g_bm.active_app_index,
+                            &g_bm.active_app_index_inv,
+                            index);
+        ok = true;
+    }
+
+    return ok;
+}
+
+bool app_state_get_attempt_count(uint32_t *count)
+{
+    return bm_read_pair(&g_bm.attempt_count,
+                              &g_bm.attempt_count_inv,
+                              count);
+}
+
+bool app_state_set_attempt_count(uint32_t count)
+{
+    bool ok = false;
+
+    if (count <= AMBOOT_BOOT_MAX_ATTEMPTS) {
+        bm_write_pair(&g_bm.attempt_count,
+                            &g_bm.attempt_count_inv,
+                            count);
+        ok = true;
+    }
+
+    return ok;
+}
+
+void app_state_reset_attempts(void)
+{
+    (void)app_state_set_attempt_count(0U);
+}
+
+void app_state_repair(void)
+{
+    uint32_t value = 0U;
+
+    if (!bm_is_valid()) {
+        bm_init();
+        return;
+    }
+
+    if (!bm_read_pair(&g_bm.active_app_index,
+                            &g_bm.active_app_index_inv,
+                            &value)) {
+        bm_write_pair(&g_bm.active_app_index,
+                            &g_bm.active_app_index_inv,
+                            AMBOOT_BM_INVALID_APP);
+    } else if ((value != AMBOOT_BM_INVALID_APP) &&
+               (value >= AMBOOT_MAX_APPS)) {
+        bm_write_pair(&g_bm.active_app_index,
+                            &g_bm.active_app_index_inv,
+                            AMBOOT_BM_INVALID_APP);
+    } else {
+        /* Value is acceptable. */
+    }
+
+    if (!bm_read_pair(&g_bm.attempt_count,
+                            &g_bm.attempt_count_inv,
+                            &value)) {
+        bm_write_pair(&g_bm.attempt_count,
+                            &g_bm.attempt_count_inv,
+                            0U);
+    } else if (value > AMBOOT_BOOT_MAX_ATTEMPTS) {
+        bm_write_pair(&g_bm.attempt_count,
+                            &g_bm.attempt_count_inv,
+                            0U);
+    } else {
+        /* Value is acceptable. */
     }
 }
 

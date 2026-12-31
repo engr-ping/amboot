@@ -21,6 +21,7 @@
 #define AMBOOT_PACKED            __attribute__((packed))
 #define AMBOOT_ALIGN(n)          __attribute__((aligned(n)))
 #define AMBOOT_NORETURN          __attribute__((noreturn))
+#define AMBOOT_NAKED            __attribute__((naked))
 #define AMBOOT_INLINE            static inline
 #else
 #error "amboot (auto mcu bootloader) requires a GCC-compatible compiler (GCC or Clang)"

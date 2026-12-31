@@ -3,10 +3,10 @@
  *
  * Memory layout:
  *   FLASH    0x00000000 .. 0x0000BFFF  (48 KB PBL, first 4 KB sector untouched)
- *   BOOT_MGR 0x20000000 .. 0x2000003F  (64 B shared retention area, NOLOAD)
+ *   BM 0x20000000 .. 0x2000003F  (64 B shared retention area, NOLOAD)
  *   RAM      0x20000040 .. 0x20007FFF  (SRAM_U after BootManager, stack top 0x20008000)
  *
- * The .boot_mgr output section is NOLOAD so it occupies no space in the
+ * The .bm output section is NOLOAD so it occupies no space in the
  * binary image and does not create a gap between FLASH and RAM contents.
  */
 ENTRY(Reset_Handler)
@@ -15,7 +15,7 @@ MEMORY
 {
     FLASH    (rx)  : ORIGIN = 0x00000000, LENGTH = 0x0000C000
     RAM      (rwx) : ORIGIN = 0x20000040, LENGTH = 0x00007FC0
-    BOOT_MGR (rw)  : ORIGIN = 0x20000000, LENGTH = 0x00000040
+    BM (rw)  : ORIGIN = 0x20000000, LENGTH = 0x00000040
 }
 
 /* Initial stack pointer: top of SRAM_U. */
@@ -83,8 +83,8 @@ SECTIONS
     } > RAM
 
     /* Shared with the application; no binary contents and no load address. */
-    .boot_mgr (NOLOAD) :
+    .bm (NOLOAD) :
     {
-        KEEP(*(.boot_mgr))
-    } > BOOT_MGR
+        KEEP(*(.bm))
+    } > BM
 }

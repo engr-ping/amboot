@@ -2,6 +2,7 @@
 #include <setjmp.h>
 #include "test_uds_util.h"
 #include "amboot/boot_main.h"
+#include "amboot/amboot_app.h"
 #include "amboot/boot_manager.h"
 #include "amboot/crc32.h"
 #include "amboot/sbl_loader.h"
@@ -37,7 +38,7 @@ static void setup(void)
     sim_reset_all();
     sim_flash_reset();
     hal_flash_init();
-    boot_mgr_init();
+    bm_init();
     app_table_reset_exhausted();
     uds_test_reset();
     sim_set_control_hook(control_hook);
@@ -276,11 +277,11 @@ static int test_app_reset_to_boot(bool direct_start)
     test_install_app(0U);
     if (direct_start) {
         /* A debugger can enter APP0 without running PBL initialization. */
-        g_boot_mgr.struct_magic = 0U;
-        g_boot_mgr.struct_magic_inv = 0U;
+        g_bm.struct_magic = 0U;
+        g_bm.struct_magic_inv = 0U;
     } else {
-        TEST_CHECK(boot_mgr_set_active_app(0U));
-        TEST_CHECK(boot_mgr_set_attempt_count(1U));
+        TEST_CHECK(app_state_set_active_app(0U));
+        TEST_CHECK(app_state_set_attempt_count(1U));
     }
     Uds_Init();
     sim_can_inject(UDS_TEST_REQ_ID, app_reset, sizeof(app_reset), false);
@@ -290,26 +291,26 @@ static int test_app_reset_to_boot(bool direct_start)
     Uds_MainFunction();
     TEST_CHECK(uds_test_read_response(&msg) == 0 && msg.len == 2U &&
                msg.data[0] == 0x50U && msg.data[1] == 2U);
-    TEST_CHECK(boot_mgr_get_upgrade_request(&value) && value == AMBOOT_BOOT_REQ_NONE);
+    TEST_CHECK(amboot_boot_get_upgrade_request(&value) && value == AMBOOT_BOOT_REQ_NONE);
     if (setjmp(s_jump) == 0) {
         sim_can_inject(UDS_TEST_REQ_ID, app_reset, sizeof(app_reset), false);
         Uds_MainFunction();
         TEST_CHECK(false);
     }
     TEST_CHECK(s_reset && sim_can_tx_count() == 0U);
-    TEST_CHECK(boot_mgr_get_upgrade_request(&value) && value == AMBOOT_BOOT_REQ_UPGRADE);
-    boot_mgr_init_if_needed();
-    TEST_CHECK(boot_mgr_get_upgrade_request(&value) && value == AMBOOT_BOOT_REQ_UPGRADE);
+    TEST_CHECK(amboot_boot_get_upgrade_request(&value) && value == AMBOOT_BOOT_REQ_UPGRADE);
+    boot_state_ensure_initialized();
+    TEST_CHECK(amboot_boot_get_upgrade_request(&value) && value == AMBOOT_BOOT_REQ_UPGRADE);
     if (!direct_start) {
-        TEST_CHECK(boot_mgr_get_active_app(&value) && value == 0U);
-        TEST_CHECK(boot_mgr_get_attempt_count(&value) && value == 1U);
+        TEST_CHECK(app_state_get_active_app(&value) && value == 0U);
+        TEST_CHECK(app_state_get_attempt_count(&value) && value == 1U);
     }
     boot_main_init();
     boot_main_step();
     TEST_CHECK(boot_main_get_state() == AMBOOT_BOOT_STATE_FLASH);
     TEST_CHECK(uds_test_read_response(&msg) == 0 && msg.len == 2U &&
                msg.data[0] == 0x51U && msg.data[1] == 2U);
-    TEST_CHECK(boot_mgr_get_reset_response(&value) && value == AMBOOT_BOOT_RESET_RSP_NONE);
+    TEST_CHECK(amboot_boot_get_reset_response(&value) && value == AMBOOT_BOOT_RESET_RSP_NONE);
     return 0;
 }
 
@@ -327,12 +328,12 @@ static int test_round_trip(void)
     TEST_CHECK(memcmp(sim_flash_ptr(AMBOOT_APP0_BASE), s_app, s_app_len) == 0);
     TEST_CHECK(check_crc(crc32_compute(s_app, s_app_len), 0) == 0);
     TEST_CHECK(!app_signature_valid(0U));
-    TEST_CHECK(boot_mgr_set_attempt_count(2U));
+    TEST_CHECK(app_state_set_attempt_count(2U));
     EXPECT(finalize, 0x71, 1, 0xFF, 1, 0);
     TEST_CHECK(test_get_le32(sim_flash_ptr(0x6BFFCU)) == AMBOOT_APP_VALID_MAGIC);
     TEST_CHECK(*sim_flash_ptr(0x6C000U) == guard);
-    TEST_CHECK(boot_mgr_get_upgrade_request(&value) && value == AMBOOT_BOOT_REQ_NONE);
-    TEST_CHECK(boot_mgr_get_attempt_count(&value) && value == 0U);
+    TEST_CHECK(amboot_boot_get_upgrade_request(&value) && value == AMBOOT_BOOT_REQ_NONE);
+    TEST_CHECK(app_state_get_attempt_count(&value) && value == 0U);
     if (setjmp(s_jump) == 0) {
         uds_test_inject_sf(reset, sizeof(reset));
         uds_server_poll();

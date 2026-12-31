@@ -1,8 +1,8 @@
 /* PBL owns the transaction. Only the validated RAM SBL may modify Flash. */
 #include "svc/protocol/flash_service.h"
 #include "amboot/ambootcfg.h"
+#include "amboot/amboot_app.h"
 #include "amboot/app_table.h"
-#include "amboot/boot_manager.h"
 #include "amboot/crc32.h"
 #include "amboot/sbl_loader.h"
 #include "hal/hal_flash.h"
@@ -305,8 +305,8 @@ flash_service_result_t flash_service_finalize(void)
     if (sbl_loader_api()->mark_app_valid(s_index) != SBL_OK) {
         return FLASH_SERVICE_ERR_FLASH;
     }
-    boot_mgr_clear_upgrade_request();
-    boot_mgr_reset_attempts();
+    amboot_boot_clear_upgrade_request();
+    app_state_reset_attempts();
     s_state = APP_COMMITTED;
     return FLASH_SERVICE_OK;
 }

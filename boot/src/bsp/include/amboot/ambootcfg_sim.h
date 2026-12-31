@@ -32,8 +32,8 @@
 #define AMBOOT_PERSIST_ADDR               0x0007F000UL
 #define AMBOOT_PERSIST_SIZE               0x00001000UL
 
-#define AMBOOT_BOOT_MGR_ADDR              0x20000000UL
-#define AMBOOT_BOOT_MGR_SIZE              64U
+#define AMBOOT_BM_ADDR              0x20000000UL
+#define AMBOOT_BM_SIZE              64U
 
 #define AMBOOT_RAM_L_BASE                 0x1FFF8000UL
 #define AMBOOT_RAM_L_SIZE                 0x00008000UL

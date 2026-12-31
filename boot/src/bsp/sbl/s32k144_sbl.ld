@@ -7,7 +7,7 @@
  *
  * Memory layout:
  *   SBL      0x1FFF8000 .. 0x1FFFBFFF (16 KB SRAM_L execution window)
- *   BOOT_MGR 0x20000000 .. 0x2000003F  (64 B shared retention area, NOLOAD)
+ *   BM 0x20000000 .. 0x2000003F  (64 B shared retention area, NOLOAD)
  *   RAM_U    0x20000040 .. 0x20007FFF  (not used by the SBL)
  *
  * Image contents (what the PBL downloads, _sbl_image_size bytes):
@@ -20,7 +20,7 @@ ENTRY(g_sbl_api)
 MEMORY
 {
     SBL      (rwx) : ORIGIN = 0x1FFF8000, LENGTH = 0x00004000
-    BOOT_MGR (rw)  : ORIGIN = 0x20000000, LENGTH = 0x00000040
+    BM (rw)  : ORIGIN = 0x20000000, LENGTH = 0x00000040
     RAM_U    (rw)  : ORIGIN = 0x20000040, LENGTH = 0x00007FC0
 }
 
@@ -82,8 +82,8 @@ SECTIONS
     } > SBL
 
     /* Shared with PBL/App; no binary contents and no load address. */
-    .boot_mgr (NOLOAD) :
+    .bm (NOLOAD) :
     {
-        KEEP(*(.boot_mgr))
-    } > BOOT_MGR
+        KEEP(*(.bm))
+    } > BM
 }

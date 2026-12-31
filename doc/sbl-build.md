@@ -116,7 +116,7 @@ typedef struct {
 ```
 
 - **段内容**：`.sbl_api`（偏移 0）、`.text`、`.rodata`、`.data`（LMA==VMA，位于平坦镜像中）。
-- **不包含** `.bss`（`NOLOAD`）、`.boot_mgr`（`NOLOAD`，位于 `0x20000000` 保留区）、符号表、调试信息。
+- **不包含** `.bss`（`NOLOAD`）、`.bm`（`NOLOAD`，位于 `0x20000000` 保留区）、符号表、调试信息。
 - `.bss` 由 PBL 调用 SBL `init()` 时清零，位于 SRAM_L 窗口内，计入容量。
 - **BootTable 内嵌在 `.rodata` 中**（`src/svc/boot_table.c`），随 `.bin` 一起下载。
 
@@ -186,7 +186,7 @@ python3 -c "import zlib,sys; d=bytearray(open(sys.argv[1],'rb').read()); crc=int
 
 | 镜像 | CMake 目标 | 产物（`build/arm/`） | 加载地址 | 大小限制 | 说明 |
 |---|---|---|---|---|---|
-| PBL | `arm-pbl` | `amboot-pbl.elf` / `.bin` / `.map` | `0x00000000`（P-Flash） | `<= 0xC000`（48 KiB） | 常驻 Flash；全部 UDS；`.boot_mgr` NOLOAD |
+| PBL | `arm-pbl` | `amboot-pbl.elf` / `.bin` / `.map` | `0x00000000`（P-Flash） | `<= 0xC000`（48 KiB） | 常驻 Flash；全部 UDS；`.bm` NOLOAD |
 | **SBL** | `arm-sbl` | `amboot-sbl.elf` / **`.bin`** / `.map` | `0x1FFF8000`（SRAM_L） | `<= 0x4000`（16 KB） | 独立 BIN；经 UDS 下载到 RAM，由 PBL 调用；不烧录到 Flash |
 | App | `app` 工程 `flash-images` | `app/build/PBL/APP.bin` 或 `.s19` | APP0 `0x0000C000` 起 | `<= 0x5FFF8` | 仅 App，不含 PBL 与有效标记 |
 | JTAG 合并镜像 | 同上 | `app/build/JTAG/PBL_APP.hex` 或 `.bin` | `0x00000000` 起 | BIN `0x6C000` | PBL、APP0 及有效标记，不能作为诊断下载数据 |

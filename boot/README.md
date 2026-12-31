@@ -55,7 +55,7 @@ S32K144 参考配置：P-Flash 512 KB（4 KB 扇区、8 字节编程对齐），
 | APP2 | `0x00075000` | 36 KiB（`0x9000`） | 最低优先级应用 |
 | F107 | `0x0007E000` | 4 KiB | 编程指纹专用扇区 |
 | 持久化扇区（可选） | `0x0007F000` | 4 KB（`0x1000`） | 掉电保存 BootManager 镜像；默认不启用 |
-| BootManager 共享区 | `0x20000000`（SRAM_U 头部） | 64 B | PBL 与 App 链接脚本共同保留，`.boot_mgr` `NOLOAD` |
+| BootManager 共享区 | `0x20000000`（SRAM_U 头部） | 64 B | PBL 与 App 链接脚本共同保留，`.bm` `NOLOAD` |
 | SBL 执行区 | `0x1FFF8000`（SRAM_L 内） | 16 KB（`0x4000`） | 仅刷写模式使用，PBL 接收后直接写入 RAM |
 | 栈顶 | `0x20008000` | — | SRAM_U 末端，栈向低地址增长 |
 
@@ -99,7 +99,7 @@ App 固件有效性契约：在槽位末尾 4 字节（`slot_end - 4`）存放�
 | C1 | **PBL 常驻 Flash，SBL 运行于 RAM** | Flash 擦写只由 RAM SBL 执行；PBL 不在执行 Flash 代码时擦写 Flash；SBL 固定链接到 `0x1FFF8000`（SRAM_L 16 KB） |
 | C2 | **正常启动路径零外设初始化** | 无升级请求且 App 有效时不触碰 PCC/SCG/PORT/CAN/NVIC；只允许写内核寄存器（VTOR/MSP/IRQ 屏蔽）及 `hal_retention_prepare()`；唯一例外是入口 `hal_wdog_disable()` 关闭复位默认使能的 WDOG，否则 WDOG 会在 20 ms 启动窗口内复位 MCU |
 | C3 | **外设初始化仅在刷写模式入口执行** | 所有外设配置集中在 `boot_flash_mode_init()`：`hal_clock_init`、`hal_pinmux_init`、`hal_time_init`、`hal_irq_init`、`hal_comm_init`、`hal_wdog_init`、`hal_flash_init` |
-| C4 | **控制标志必须双字** | BootManager 每个控制字段保存 `value` 与 `~value`；写顺序为反码 → DMB → 原值 → DMB；读取校验异或为 `0xFFFFFFFF` |
+| C4 | **控制标志必须双字** | BootManager 每个控制字段保存 `value` 与 `~value`；写顺序为反码 → 原值；读取校验异或为 `0xFFFFFFFF` |
 | C5 | **启动失败计数用单字段** | 仅用 `attempt_count` 表示连续失败次数，跳转前递增，App 成功运行后清零；不引入第二个成功/失败标志 |
 | C6 | **连续 3 次启动失败后停留 Bootloader** | `attempt_count >= 3` 时将该 App 标为耗尽并切换下一候选；无候选则进入刷写模式 |
 | C7 | **支持多 APP 分区与按优先级跳转** | 描述符表按优先级排列（索引越小优先级越高），最多 8 个槽位；耗尽位图记录本次上电期间已失败槽位 |
@@ -148,7 +148,7 @@ cmake --build build --target arm-sbl
 参考实现位于仓库根目录 `amboot/app`（已在 `app/src/svc/amboot/` 保留 `boot_manager.c`、`amboot_app.c` 本地副本）；本节说明接口契约。App 需要：
 
 1. 在工程内包含/链接 `boot_manager.c` 与 `amboot_app.c`（`boot/src/svc/amboot/` 为 Bootloader 侧副本，`app/src/svc/amboot/` 为 App 侧副本）以及平台的 `boot/src/hal/pal/<platform>` HAL 实现；头文件包含对应工程的 `src/svc/include` 与 `boot/src/hal`。
-2. 链接脚本声明与 PBL 相同的 `BOOT_MGR` 区域（`0x20000000`，64 B）并以 `NOLOAD` 段放置 `g_boot_mgr`，从 `.bss`/栈中排除。
+2. 链接脚本声明与 PBL 相同的 `BM` 区域（`0x20000000`，64 B）并以 `NOLOAD` 段放置 `g_bm`，从 `.bss`/栈中排除。
 3. 启动文件把 `SCB->VTOR` 设置为自身 App 槽位基址（例如 APP0 为 `0x0000C000`），不得写 0 后不恢复。
 4. 集成两个 API（声明在 `amboot/amboot_app.h`）：
 

@@ -92,7 +92,7 @@ UDS_S32K144_Bootloader-masters是参考项目，不是代码改写范围
 
 PBL 与每个 App 的链接脚本**必须**：
 
-- 声明相同的 `BOOT_MGR` 内存区域（相同 ORIGIN/LENGTH），并以 `NOLOAD` 段承载 `g_boot_mgr`；
+- 声明相同的 `BM` 内存区域（相同 ORIGIN/LENGTH），并以 `NOLOAD` 段承载 `g_bm`；
 - PBL 的 `FLASH ORIGIN = PBL_BASE`，App N 的 `FLASH ORIGIN = APP_N_BASE`；
 - 启动文件不得将 `SCB->VTOR` 覆写为 0；App 侧 `VTOR` 应为自身 `APP_N_BASE`。
 
@@ -103,51 +103,45 @@ PBL 与每个 App 的链接脚本**必须**：
 ### 4.1 BootManager（PBL 与 App 共享）
 
 ```c
-/* 魔法数字：高熵交替位，避开 0x00000000 / 0xFFFFFFFF / 0xDEADBEEF */
-#define BOOT_MGR_STRUCT_MAGIC      0xA5A55A5AUL
-#define BOOT_MGR_STRUCT_MAGIC_INV  (~BOOT_MGR_STRUCT_MAGIC)
-
-#define BOOT_REQ_NONE              0x00000000UL
-#define BOOT_REQ_UPGRADE           0x5A5AA5A5UL
-#define BOOT_REQ_UPGRADE_INV       (~BOOT_REQ_UPGRADE)
-
-#define BOOT_MAX_ATTEMPTS          3U
+/* 结构/布局契约（boot_manager.h） */
+#define AMBOOT_BM_STRUCT_MAGIC      0xA5A55A5AUL
+#define AMBOOT_BM_STRUCT_MAGIC_INV  (AMBOOT_BM_STRUCT_MAGIC ^ 0xFFFFFFFFUL)
+#define AMBOOT_BM_INVALID_APP       0xFFFFFFFFUL
+#define AMBOOT_BM_SIZE              64U
 
 typedef struct {
-    /* 结构体级有效标志 */
     uint32_t struct_magic;
     uint32_t struct_magic_inv;
-
-    /* 升级请求：App 置位，PBL 处理 */
     uint32_t upgrade_request;
     uint32_t upgrade_request_inv;
-
-    /* 当前尝试的 APP 索引 */
     uint32_t active_app_index;
     uint32_t active_app_index_inv;
-
-    /* 唯一状态字段：连续失败次数；App 成功后清零 */
     uint32_t attempt_count;
     uint32_t attempt_count_inv;
-
-    uint32_t reserved[8];   /* 填充至 64B，避免结构体尺寸漂移 */
+    uint32_t reset_response;
+    uint32_t reset_response_inv;
+    uint32_t reserved[6];   /* 填充至 64B，避免结构体尺寸漂移 */
 } BootManager_t;
 
-/* 链接脚本以 .boot_mgr 段固定到 BOOT_MGR 区域 */
-__attribute__((section(".boot_mgr"), used))
-volatile BootManager_t g_boot_mgr;
+extern volatile BootManager_t g_bm;
 ```
 
-### 4.2 成对读写接口（L3 提供，L2 及以上使用）
+升级请求常量与共享字段布局留在 `boot_manager.h`；待发 `0x51` 响应常量与读写接口在 `amboot_app.h`，App 槽位/尝试次数范围与读写接口在 `app_table.h`。
+
+### 4.2 底层成对读写接口（`boot_manager.h`）
 
 ```c
-void boot_mgr_write_pair(volatile uint32_t *f, volatile uint32_t *inv, uint32_t v);
-bool boot_mgr_read_pair(volatile uint32_t *f, volatile uint32_t *inv, uint32_t *out);
-bool boot_mgr_is_valid(void);
-void boot_mgr_init_if_needed(void);
+void bm_write_pair(volatile uint32_t *field,
+                         volatile uint32_t *inv,
+                         uint32_t value);
+bool bm_read_pair(const volatile uint32_t *field,
+                        const volatile uint32_t *inv,
+                        uint32_t *value);
+bool bm_is_valid(void);
+void bm_init(void);
 ```
 
-**写入顺序**：先写反码，`__DMB()`，再写原值。读取校验 `(v ^ inv) == 0xFFFFFFFF`。
+`boot_manager` 只管理 `g_bm` 共享区及成对读写/校验/初始化，不包含升级、复位响应或启动次数策略。写入顺序：先写反码，再写原值；读取校验 `(value ^ inv) == 0xFFFFFFFF`。
 
 ### 4.3 APP 描述符表（PBL 独占，const）
 
@@ -232,13 +226,16 @@ void boot_main(void)
 
     /* ---------- 阶段 1：零外设判断 ---------- */
 
-    if (!boot_mgr_is_valid()) {
-        boot_mgr_init_if_needed();      /* 首次上电：初始化结构体 */
+    if (!bm_is_valid()) {
+        /* 启用持久化时先尝试从 Flash 恢复 */
+        if (AMBOOT_PERSIST_ENABLED) {
+            boot_persist_load();
+        }
     }
+    boot_state_ensure_initialized();    /* 首次重建或逐字段修复 */
 
-    if (boot_mgr_read_pair(&g_boot_mgr.upgrade_request,
-                           &g_boot_mgr.upgrade_request_inv, &req)
-        && req == BOOT_REQ_UPGRADE) {
+    if (amboot_boot_get_upgrade_request(&req) &&
+        req == AMBOOT_BOOT_REQ_UPGRADE) {
         need_flash = true;
     }
 
@@ -246,14 +243,12 @@ void boot_main(void)
         int sel = app_select_candidate(&idx, &cnt);  /* 遍历描述符表 */
         if (sel < 0) {
             need_flash = true;          /* 无有效 APP */
-        } else if (cnt >= BOOT_MAX_ATTEMPTS) {
+        } else if (cnt >= AMBOOT_BOOT_MAX_ATTEMPTS) {
             app_mark_exhausted(idx);    /* 耗尽当前候选 */
             need_flash = true;          /* 无下一个候选时停留 */
         } else {
-            boot_mgr_write_pair(&g_boot_mgr.attempt_count,
-                                &g_boot_mgr.attempt_count_inv, cnt + 1);
-            boot_mgr_write_pair(&g_boot_mgr.active_app_index,
-                                &g_boot_mgr.active_app_index_inv, idx);
+            app_state_set_attempt_count(cnt + 1U);
+            app_state_set_active_app(idx);
             jump_to_app(g_app_table[idx].base_addr);
             /* 不返回 */
         }
@@ -306,8 +301,7 @@ void app_boot_confirm_task(void)
 {
     static bool done = false;
     if (done) return;
-    boot_mgr_write_pair(&g_boot_mgr.attempt_count,
-                        &g_boot_mgr.attempt_count_inv, 0);
+    amboot_app_boot_confirm();   /* app_state_set_attempt_count(0) */
     done = true;
 }
 ```
@@ -397,7 +391,7 @@ int  hal_flash_read(uint32_t addr, uint8_t *buf, uint32_t len);
 void hal_system_reset(void);
 void hal_disable_irq(void);
 void hal_set_vtor(uint32_t base);
-void hal_set_msp(uint32_t msp);
+void hal_jump_to_app(uint32_t msp, uint32_t pc);
 
 /* 看门狗（仅刷写模式调用） */
 void hal_wdog_init(void);
@@ -425,20 +419,20 @@ bool     hal_signature_verify(uint32_t addr, uint32_t len);
 | `hal_set_vtor` | `SCB->VTOR = base`，随后 `__DSB(); __ISB();` |
 | `hal_wdog_feed` | `WDOG->CNT = 0xB480A602; WDOG->CNT = 0x28C5F35A;`（按参考手册序列） |
 | Retention | 软复位前配置 `SIM->CHIPCTL` 对应 SRAM 保留位 |
-| 链接脚本 | PBL/App 各自独立 `.ld`；`BOOT_MGR` 段 `NOLOAD` 固定地址 |
+| 链接脚本 | PBL/App 各自独立 `.ld`；`BM` 段 `NOLOAD` 固定地址 |
 | FlexNVM 分区 | 如需 EEE 存储标志，产线首次刷写时通过 `PGMPART` 完成 |
 
 ### 8.3 移植到新 MCU 的检查清单
 
 - [ ] 实现 `hal_flash_*`：确认扇区粒度、编程对齐、擦写时取指约束
 - [ ] 确定 PBL/APP 分区基址与大小，更新 `g_app_table`
-- [ ] 确认 RAM 中可保留区域（Retention 或备份域），更新 `BOOT_MGR` 地址
+- [ ] 确认 RAM 中可保留区域（Retention 或备份域），更新 `BM` 地址
 - [ ] 确认 SBL 执行区满足取指性能要求（S32K144 用 SRAM_L）
-- [ ] 实现 `hal_set_vtor` / `hal_set_msp` / 跳转
+- [ ] 实现 `hal_set_vtor` / `hal_jump_to_app` 跳转
 - [ ] 提供刷写模式外设初始化序列
 - [ ] 验证正常路径下外设寄存器保持复位值
 - [ ] 提供 CRC32 与可选签名校验实现
-- [ ] 链接脚本双端保留 `BOOT_MGR`，启动文件不覆写 VTOR
+- [ ] 链接脚本双端保留 `BM`，启动文件不覆写 VTOR
 - [ ] 掉电场景启用持久化扇区，并实现 PBL 启动读取/跳转前写回
 
 ---
@@ -451,7 +445,7 @@ bool     hal_signature_verify(uint32_t addr, uint32_t len);
 | 连续 3 次失败 | `attempt_count == 3`，PBL 标记该 APP 耗尽，切换下一候选或停留刷写模式 |
 | 升级中途掉电 | `upgrade_request` 仍有效（双字校验通过），PBL 重启后停留刷写模式等待重传 |
 | 刷写完成复位 | PBL 清零 `upgrade_request` 与 `attempt_count`，正常路径跳转新 App |
-| BootManager 反码不匹配 | 视为未初始化，PBL 重新初始化结构体，不信任任何字段 |
+| BootManager 反码不匹配 | 视为未初始化；PBL 重建结构体或由使用方逐字段修复，不信任损坏字段 |
 | 无有效 APP | 停留刷写模式，等待上位机下发 SBL + App |
 
 ---
@@ -499,7 +493,7 @@ amboot/
 ## 11. Agent 使用须知
 
 - **修改启动流程前**：确认不引入阶段 1 的外设访问；新增判断若需外设，必须归入 `boot_flash_mode_init()` 之后。
-- **新增共享字段**：必须在 `BootManager_t` 中成对定义原值/反码，并使用 `boot_mgr_write_pair` / `boot_mgr_read_pair`。
+- **新增共享字段**：必须在 `BootManager_t` 中成对定义原值/反码，并使用 `bm_write_pair` / `bm_read_pair`；字段业务语义与策略放在使用方（`amboot_app` / `app_table` / `boot_main`），不要加回 `boot_manager`。
 - **新增 APP 分区**：更新 PBL 启动候选表及对应 App 链接脚本，保持 4KB 对齐，确认描述符表按优先级排序；**SBL 刷写段**只更新 `boot/sbl/boot_table.c` 的 BootTable 条目与对应 App 链接脚本，不得修改 PBL 来适配刷写段变化。
 - **保持 SBL 独立裁剪**：SBL 不链接 `app_table.c`、`boot_jump.c`、`sbl_loader.c`、`amboot_app.c`；PBL 不链接 `flash_engine.c` 与 `sbl/boot_table.c`。构建脚本必须显式维护两套源码清单，新增模块时按归属加入对应目标。
 - **移植新 MCU**：只改 L1/L2，不修改 L3 逻辑；按 8.3 清单逐项验证。
@@ -514,7 +508,7 @@ amboot/
 
 | 目标 | 必须包含 | 明确排除 |
 |---|---|---|
-| PBL（`AMBOOT_PLATFORM_S32K144`） | `pbl/core/app_table.c`、`pbl/core/boot_jump.c`、`pbl/core/boot_main.c`、`common/core/boot_manager.c`、`pbl/core/boot_persist.c`、`boot/pbl/core/crc32.c`、`pbl/core/sbl_loader.c`、`pbl/protocol/*`、PAL | `sbl/flash_engine.c`、`sbl/boot_table.c`、`common/core/amboot_app.c` |
+| PBL（`AMBOOT_PLATFORM_S32K144`） | `pbl/core/app_table.c`、`pbl/core/boot_jump.c`、`pbl/core/boot_main.c`、`common/core/boot_manager.c`、`pbl/core/boot_persist.c`、`boot/pbl/core/crc32.c`、`pbl/core/sbl_loader.c`、`common/core/amboot_app.c`、`pbl/protocol/*`、PAL | `sbl/flash_engine.c`、`sbl/boot_table.c` |
 | RAM SBL（`AMBOOT_PLATFORM_S32K144`） | `sbl/boot_table.c`、`sbl/sbl_api.c`、`sbl/flash_engine.c`、`sbl/boot_persist.c`（保存/擦除）、Flash/中断/内存 PAL（不含 `pbl/protocol/*`） | `pbl/core/app_table.c`、`pbl/core/boot_jump.c`、`pbl/core/sbl_loader.c`、`common/core/amboot_app.c` |
 | App（`amboot/app`） | `common/core/amboot_app.c`、`common/core/boot_manager.c`、`hal_system` PAL | 全部 bootloader 协议与刷写代码（PBL/SBL 负责） |
 

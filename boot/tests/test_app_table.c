@@ -34,7 +34,7 @@ static int test_priority_and_validity(void)
     sim_flash_reset();
     TEST_CHECK(hal_flash_init() == 0);
     TEST_CHECK(app_table_init());
-    boot_mgr_init();
+    bm_init();
     app_table_reset_exhausted();
 
     /* Nothing valid. */
@@ -91,6 +91,18 @@ static int test_priority_and_validity(void)
         const AppDescriptor_t *desc = app_table_get(0U);
 
         test_put_le32(&vectors[0], 0x20008004UL);
+        test_put_le32(&vectors[4], desc->base_addr + 0x101UL);
+        sim_flash_set(desc->base_addr, vectors, sizeof(vectors));
+    }
+    TEST_CHECK(!app_vector_valid(0U));
+
+    /* MSP inside the shared BootManager reservation is rejected. */
+    test_install_app(0U);
+    {
+        uint8_t vectors[8];
+        const AppDescriptor_t *desc = app_table_get(0U);
+
+        test_put_le32(&vectors[0], AMBOOT_BM_ADDR + 8U);
         test_put_le32(&vectors[4], desc->base_addr + 0x101UL);
         sim_flash_set(desc->base_addr, vectors, sizeof(vectors));
     }

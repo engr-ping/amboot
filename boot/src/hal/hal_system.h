@@ -10,10 +10,8 @@
 void hal_disable_irq(void);
 void hal_enable_irq(void);
 void hal_set_vtor(uint32_t base);
-void hal_set_msp(uint32_t msp);
-void hal_branch_to(uint32_t pc) AMBOOT_NORETURN;
+void hal_jump_to_app(uint32_t msp, uint32_t pc) AMBOOT_NORETURN;
 void hal_system_reset(void) AMBOOT_NORETURN;
-void hal_dmb(void);
 void hal_isb(void);
 
 /* Configure SRAM retention before a soft reset.  Must be safe to call from

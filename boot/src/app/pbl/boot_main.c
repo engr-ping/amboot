@@ -11,6 +11,7 @@
 #include "amboot/ambootcfg.h"
 #include "amboot/app_table.h"
 #include "amboot/boot_jump.h"
+#include "amboot/amboot_app.h"
 #include "amboot/boot_manager.h"
 #include "amboot/boot_persist.h"
 #include "hal/hal_clock.h"
@@ -46,7 +47,7 @@ amboot_boot_decision_t boot_decide(uint32_t *app_index)
         return AMBOOT_DECISION_FLASH;
     }
 
-    if (boot_mgr_get_upgrade_request(&request) &&
+    if (amboot_boot_get_upgrade_request(&request) &&
         (request == AMBOOT_BOOT_REQ_UPGRADE)) {
         return AMBOOT_DECISION_FLASH;
     }
@@ -63,11 +64,11 @@ amboot_boot_decision_t boot_decide(uint32_t *app_index)
             continue;
         }
 
-        if (!boot_mgr_set_attempt_count(attempt_count + 1U)) {
+        if (!app_state_set_attempt_count(attempt_count + 1U)) {
             return AMBOOT_DECISION_FLASH;
         }
 
-        if (!boot_mgr_set_active_app(index)) {
+        if (!app_state_set_active_app(index)) {
             return AMBOOT_DECISION_FLASH;
         }
 
@@ -130,7 +131,7 @@ static bool boot_flash_requested(void)
 {
     uint32_t request = AMBOOT_BOOT_REQ_NONE;
 
-    return boot_mgr_get_upgrade_request(&request) &&
+    return amboot_boot_get_upgrade_request(&request) &&
            (request == AMBOOT_BOOT_REQ_UPGRADE);
 }
 
@@ -175,14 +176,24 @@ void boot_main_step(void)
     }
 }
 
+void boot_state_ensure_initialized(void)
+{
+    if (!bm_is_valid()) {
+        bm_init();
+    } else {
+        amboot_boot_repair();
+        app_state_repair();
+    }
+}
+
 void boot_main(void)
 {
-    if (!boot_mgr_is_valid()) {
+    if (!bm_is_valid()) {
 #if AMBOOT_PERSIST_ENABLED
         (void)boot_persist_load();
 #endif
     }
-    boot_mgr_init_if_needed();
+    boot_state_ensure_initialized();
     hal_retention_prepare();
 
     boot_main_init();

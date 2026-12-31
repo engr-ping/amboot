@@ -27,16 +27,17 @@ void hal_set_vtor(uint32_t base)
     __asm__ volatile ("isb" ::: "memory");
 }
 
-void hal_set_msp(uint32_t msp)
+/* Switch to the application stacks and branch without touching the stack in
+ * C code.  Keeping MSP/PSP update and branch in one naked routine avoids
+ * pushing or popping through the new stack before the application starts.
+ * The argument registers follow AN12218's JumpToUserApplication(r0=SP, r1=PC)
+ * convention, but unlike a C function body no C code can clobber r0/r1. */
+AMBOOT_NAKED AMBOOT_NORETURN void hal_jump_to_app(uint32_t, uint32_t)
 {
-    __asm__ volatile ("msr msp, %0" :: "r" (msp) : "memory");
-}
-
-void hal_branch_to(uint32_t pc)
-{
-    __asm__ volatile ("bx %0" :: "r" (pc) : "memory");
-    for (;;) {
-    }
+    __asm__ ("msr msp, r0\n\t"
+             "msr psp, r0\n\t"
+             "isb\n\t"
+             "bx r1");
 }
 
 void hal_system_reset(void)
@@ -49,10 +50,6 @@ void hal_system_reset(void)
     }
 }
 
-void hal_dmb(void)
-{
-    __asm__ volatile ("dmb" ::: "memory");
-}
 
 void hal_isb(void)
 {

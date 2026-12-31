@@ -81,7 +81,7 @@ slot_end - 4:  0x55AA55AA   (AMBOOT_APP_VALID_MAGIC，little-endian: AA 55 AA 55
 
 | 区域 | 起始地址 | 大小 | 结束地址 | 说明 |
 |---|---|---|---|---|
-| BootManager 共享区 | `0x20000000` | `0x40`（64 B） | `0x2000003F` | SRAM_U 头部；PBL/App 链接脚本以 `.boot_mgr (NOLOAD)` 保留；跨软复位保留 |
+| BootManager 共享区 | `0x20000000` | `0x40`（64 B） | `0x2000003F` | SRAM_U 头部；PBL/App 链接脚本以 `.bm (NOLOAD)` 保留；跨软复位保留 |
 | SRAM_U 其余（PBL/App RAM） | `0x20000040` | `0x7FC0`（32 KB - 64 B） | `0x20007FFF` | PBL/App 的 `.data`、`.bss`、栈、堆；栈顶 `_estack = 0x20008000`（向下增长） |
 | SBL 执行窗口 | `0x1FFF8000` | `0x4000`（16 KB） | `0x1FFFBFFF` | SRAM_L 前 16 KB；SBL 的函数表、`.text`、`.rodata`、`.data`、`.bss` 全部链接于此窗口 |
 | SRAM_L 其余 | `0x1FFFC000` | `0x4000`（16 KB） | `0x1FFFFFFF` | 未被 SBL 使用，可作其他用途（PBL/App 未分配） |
@@ -130,30 +130,30 @@ SRAM_L (0x1FFF8000 .. 0x1FFFFFFF)       SRAM_U (0x20000000 .. 0x20007FFF)
 |---|---|---|
 | `FLASH` | ORIGIN `0x00000000`, LENGTH `0xC000` | PBL 代码/向量表 |
 | `RAM` | ORIGIN `0x20000040`, LENGTH `0x7FC0` | PBL `.data`、`.bss`、栈（排除 BootManager） |
-| `BOOT_MGR` | ORIGIN `0x20000000`, LENGTH `0x40` | `.boot_mgr (NOLOAD)` |
+| `BM` | ORIGIN `0x20000000`, LENGTH `0x40` | `.bm (NOLOAD)` |
 | `_estack` | `ORIGIN(RAM) + LENGTH(RAM) = 0x20008000` | 初始 MSP |
 | `_sidata` / `_sdata` / `_edata` | `.data` 的 Flash LMA / RAM VMA | 启动时由 Reset_Handler 复制 |
 | `_sbss` / `_ebss` | `.bss` 范围 | 启动时清零 |
 
 - `.isr_vector` 位于 Flash 偏移 0，`ENTRY(Reset_Handler)`。
 - Flash 配置字段（FCF）固定在 `0x400..0x40F`。`0x40C..0x40F` 依次为 `FE 7F FF FF`（小端字 `0xFFFF7FFE`）：`FSEC=0xFE`，`FOPT=0x7F`（bit 7 清零，从 P-Flash 启动），`FEPROT=FDPROT=0xFF`。修改 FCF 后必须用调试器重新烧录含 PBL 的镜像；仅升级 APP0 不会更新首扇区。
-- `.data` 使用 `> RAM AT > FLASH`；`.boot_mgr` NOLOAD 不产生二进制内容，也不会在 `.bin` 中形成从 Flash 到 RAM 的巨大空洞。
+- `.data` 使用 `> RAM AT > FLASH`；`.bm` NOLOAD 不产生二进制内容，也不会在 `.bin` 中形成从 Flash 到 RAM 的巨大空洞。
 - PBL 启动文件不调用 `SystemInit`，不触碰 SCG/PCC/PORT/CAN，不写 `SCB->VTOR`（保持复位默认 0）；WDOG 仅由 `boot_main()` 入口的 `hal_wdog_disable()` 关闭。
-- 正常启动路径只使用内核寄存器（IRQ 屏蔽、VTOR/MSP、DMB/ISB）与 `hal_retention_prepare()`；外设初始化只在 `boot_flash_mode_init()` 之后发生。
+- 正常启动路径只使用内核寄存器（IRQ 屏蔽、VTOR/MSP、ISB）与 `hal_retention_prepare()`；外设初始化只在 `boot_flash_mode_init()` 之后发生。
 
 ### 3.2 SBL 链接脚本：`boot/src/bsp/sbl/s32k144_sbl.ld`
 
 | 区域/符号 | 值 | 说明 |
 |---|---|---|
 | `SBL` | ORIGIN `0x1FFF8000`, LENGTH `0x4000` | 函数表、代码、只读数据、`.data`、`.bss` 全部在此窗口 |
-| `BOOT_MGR` | ORIGIN `0x20000000`, LENGTH `0x40` | `.boot_mgr (NOLOAD)` |
+| `BM` | ORIGIN `0x20000000`, LENGTH `0x40` | `.bm (NOLOAD)` |
 | `RAM_U` | ORIGIN `0x20000040`, LENGTH `0x7FC0` | 不分配 SBL 数据段或独立栈 |
 | `_sdata` / `_edata` | 平坦 RAM 镜像中 LMA == VMA | 不需要启动拷贝 |
 | `_sbss` / `_ebss` | `.bss` 范围 | SBL 启动清零 |
 
 - SBL 镜像由 PBL 下载到 `0x1FFF8000`；镜像起始为函数表头（`sbl_api_t`，见 sbl-build.md §3.1），不再是向量表。
 - `.data` 不设置 `AT >` 区域，初始化数据直接位于平坦 SBL 二进制镜像中（VMA=LMA）；`.bss` 为 `NOLOAD` 不写入 `.bin`，但会占用 SBL RAM 窗口，链接时总占用（`.text/.rodata/.data/.bss`）必须 <= 16 KB。
-- `.boot_mgr` `NOLOAD` 位于 `0x20000000`，不从 `.bin` 产生巨大空隙。
+- `.bm` `NOLOAD` 位于 `0x20000000`，不从 `.bin` 产生巨大空隙。
 - SBL 由 PBL 以函数指针调用，不跳转，不修改 `SCB->VTOR`；SBL 不初始化时钟与 CAN，刷写模式初始化由 PBL 完成（C3）。
 - SBL 独立镜像不链接 UDS、ISO-TP 或启动决策，只提供函数表、BootTable、Flash 引擎、可选持久化写入及相关驱动。详见 [sbl-build.md](sbl-build.md)。
 
@@ -165,12 +165,12 @@ SRAM_L (0x1FFF8000 .. 0x1FFFFFFF)       SRAM_U (0x20000000 .. 0x20007FFF)
 | `FLASH` | ORIGIN `0x0000C000`, LENGTH `0x60000 - 8` | APP0 有效载荷 |
 | `VALIDITY` | ORIGIN `0x0006BFF8`, LENGTH `8` | `.app_validity`：预置有效标记，仅 JTAG |
 | `RAM` | ORIGIN `0x20000040`, LENGTH `0x7FC0` | App `.data`、`.bss`、栈 |
-| `BOOT_MGR` | ORIGIN `0x20000000`, LENGTH `0x40` | `.boot_mgr (NOLOAD)`，与 PBL 一致 |
+| `BM` | ORIGIN `0x20000000`, LENGTH `0x40` | `.bm (NOLOAD)`，与 PBL 一致 |
 | `_app_base` | `ORIGIN(FLASH) = 0x0000C000` | App 启动时写入 `SCB->VTOR` |
 | `_estack` | `0x20008000` | 初始栈顶 |
 
 - App 启动文件设置 `SCB->VTOR = _app_base`，随后 `DSB/ISB`，绝不写 0 后不恢复。
-- App 的 `.data` 由 Flash LMA 拷贝到 RAM VMA；`.boot_mgr` 必须与 PBL 的 ORIGIN/LENGTH 完全一致并被从 `.bss`/栈排除。
+- App 的 `.data` 由 Flash LMA 拷贝到 RAM VMA；`.bm` 必须与 PBL 的 ORIGIN/LENGTH 完全一致并被从 `.bss`/栈排除。
 - 多 App 时每个槽位使用相同链接结构，仅修改 `FLASH ORIGIN/LENGTH` 为对应槽位配置（APP0/1/2）。
 - `JTAG/PBL_APP` 保留 `.bootloader` 和 `.app_validity`；`PBL/APP` 导出时移除这两段，最后 8 字节由 SBL 在依赖检查通过后写入 `{0xFFFFFFFF, 0x55AA55AA}`。
 

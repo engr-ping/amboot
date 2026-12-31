@@ -15,6 +15,7 @@
 #include "Platform.h"
 #include "CanIf.h"
 #include "Uds.h"
+#include "amboot/amboot_app.h"
 #include "amboot/boot_manager.h"
 #include "hal/pal/sim/sim_board.h"
 
@@ -68,7 +69,7 @@ int main(void)
     printf("=== UDS Unit Tests ===\n\n");
 
     sim_reset_all();
-    boot_mgr_init();
+    bm_init();
     sim_set_control_hook(control_hook);
     Uds_Init();
 
@@ -195,13 +196,13 @@ int main(void)
         uint32_t value = 0U;
 
         Uds_Init();
-        boot_mgr_init();
+        bm_init();
         MakeCanFrame(&msg, req, sizeof(req));
         Uds_RxIndication(&msg);
 
         TEST_ASSERT(Uds_ResetRequested == TRUE,
                     "Hard reset sets Uds_ResetRequested = TRUE");
-        TEST_ASSERT(boot_mgr_get_upgrade_request(&value) &&
+        TEST_ASSERT(amboot_boot_get_upgrade_request(&value) &&
                     value == AMBOOT_BOOT_REQ_UPGRADE,
                     "Hard reset sets BootManager upgrade request");
 
@@ -213,7 +214,7 @@ int main(void)
         }
 
 #if UDS_RESET_RESPONSE_IN_BOOT
-        TEST_ASSERT(boot_mgr_get_reset_response(&value) &&
+        TEST_ASSERT(amboot_boot_get_reset_response(&value) &&
                     value == AMBOOT_BOOT_RESET_RSP_HARD,
                     "Hard reset defers 0x51 0x01 to boot");
         TEST_ASSERT(s_reset_hit && !s_returned_without_reset,
@@ -221,7 +222,7 @@ int main(void)
         TEST_ASSERT(Uds_ResetRequested == FALSE,
                     "Reset-request flag cleared after reset");
 #else
-        TEST_ASSERT(boot_mgr_get_reset_response(&value) &&
+        TEST_ASSERT(amboot_boot_get_reset_response(&value) &&
                     value == AMBOOT_BOOT_RESET_RSP_NONE,
                     "App-owned response stores no pending boot response");
         TEST_ASSERT(!s_reset_hit && s_returned_without_reset,
@@ -241,16 +242,16 @@ int main(void)
         uint32_t value = 0U;
 
         Uds_Init();
-        boot_mgr_init();
+        bm_init();
         MakeCanFrame(&msg, req, sizeof(req));
         Uds_RxIndication(&msg);
 
         TEST_ASSERT(Uds_ResetRequested == TRUE,
                     "Soft reset sets Uds_ResetRequested = TRUE");
-        TEST_ASSERT(boot_mgr_get_upgrade_request(&value) &&
+        TEST_ASSERT(amboot_boot_get_upgrade_request(&value) &&
                     value == AMBOOT_BOOT_REQ_UPGRADE,
                     "Soft reset sets BootManager upgrade request");
-        TEST_ASSERT(boot_mgr_get_reset_response(&value),
+        TEST_ASSERT(amboot_boot_get_reset_response(&value),
                     "Soft reset response field readable");
 #if UDS_RESET_RESPONSE_IN_BOOT
         TEST_ASSERT(value == AMBOOT_BOOT_RESET_RSP_SOFT,
@@ -271,13 +272,13 @@ int main(void)
         uint32_t value = 0U;
 
         Uds_Init();
-        boot_mgr_init();
+        bm_init();
         MakeCanFrame(&msg, req, sizeof(req));
         Uds_RxIndication(&msg);
 
         TEST_ASSERT(Uds_ResetRequested == FALSE,
                     "Out-of-sequence reset does not request reset");
-        TEST_ASSERT(boot_mgr_get_upgrade_request(&value) &&
+        TEST_ASSERT(amboot_boot_get_upgrade_request(&value) &&
                     value == AMBOOT_BOOT_REQ_NONE,
                     "Out-of-sequence reset leaves boot request untouched");
         req[0] = 0x10u;
@@ -287,9 +288,9 @@ int main(void)
         req[0] = 0x11u;
         MakeCanFrame(&msg, req, sizeof(req));
         Uds_RxIndication(&msg);
-        TEST_ASSERT(Uds_ResetRequested && boot_mgr_get_upgrade_request(&value) &&
+        TEST_ASSERT(Uds_ResetRequested && amboot_boot_get_upgrade_request(&value) &&
                     value == AMBOOT_BOOT_REQ_UPGRADE, "Programming reset requests upgrade");
-        TEST_ASSERT(boot_mgr_get_reset_response(&value) &&
+        TEST_ASSERT(amboot_boot_get_reset_response(&value) &&
                     value == AMBOOT_BOOT_RESET_RSP_KEY_OFF_ON, "PBL will send 51 02");
     }
     printf("\n");
@@ -303,16 +304,16 @@ int main(void)
         uint32_t value = 0U;
 
         Uds_Init();
-        boot_mgr_init();
+        bm_init();
         MakeCanFrame(&msg, req, sizeof(req));
         Uds_RxIndication(&msg);
 
         TEST_ASSERT(Uds_ResetRequested == TRUE,
                     "Suppressed reset still requests reset");
-        TEST_ASSERT(boot_mgr_get_upgrade_request(&value) &&
+        TEST_ASSERT(amboot_boot_get_upgrade_request(&value) &&
                     value == AMBOOT_BOOT_REQ_UPGRADE,
                     "Suppressed reset sets BootManager upgrade request");
-        TEST_ASSERT(boot_mgr_get_reset_response(&value) &&
+        TEST_ASSERT(amboot_boot_get_reset_response(&value) &&
                     value == AMBOOT_BOOT_RESET_RSP_NONE,
                     "Suppressed reset stores no pending boot response");
 

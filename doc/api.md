@@ -11,19 +11,19 @@
 
 ## 1. 编译期配置宏
 
-头文件：`boot/src/bsp/include/amboot/ambootcfg.h`、`ambootcfg_s32k144.h`、`ambootcfg_sim.h`。
+头文件：`boot/src/bsp/include/amboot/ambootcfg.h`、`ambootcfg_s32k144.h`、`ambootcfg_sim.h`；业务常量另见 `amboot_app.h` 与 `app_table.h`。
 
 ### 1.1 通用配置（`ambootcfg.h`）
 
 | 宏 | 默认值 | 说明 |
 |---|---|---|
-| `AMBOOT_BOOT_MGR_STRUCT_MAGIC` / `_INV` | `0xA5A55A5A` / 取反 | BootManager 结构魔法与反码 |
-| `AMBOOT_BOOT_REQ_NONE` / `AMBOOT_BOOT_REQ_UPGRADE` | `0x0` / `0x5A5AA5A5` | 升级请求值 |
-| `AMBOOT_BOOT_RESET_RSP_NONE/HARD/KEY_OFF_ON/SOFT` | `0` / `1` / `2` / `3` | 待由 PBL 补发的 `0x11` 正响应子功能；值即 UDS reset 子功能字节 |
-| `AMBOOT_BOOT_MAX_ATTEMPTS` | `3` | 连续失败上限 |
-| `AMBOOT_BOOT_MGR_INVALID_APP` | `0xFFFFFFFF` | 无效 App 索引 |
-| `AMBOOT_BOOT_MGR_SIZE` | `64` | BootManager 区域大小 |
-| `AMBOOT_MAX_APPS` | `8` | 全局最大 App 槽位数 |
+| `AMBOOT_BM_STRUCT_MAGIC` / `_INV` | `0xA5A55A5A` / 取反 | BootManager 结构魔法与反码 |
+| `AMBOOT_BOOT_REQ_NONE` / `AMBOOT_BOOT_REQ_UPGRADE` | `0x0` / `0x5A5AA5A5` | 升级请求值（定义于 `amboot/boot_manager.h` 共享契约） |
+| `AMBOOT_BOOT_RESET_RSP_NONE/HARD/KEY_OFF_ON/SOFT` | `0` / `1` / `2` / `3` | 待由 PBL 补发的 `0x11` 正响应子功能；值即 UDS reset 子功能字节（定义于 `amboot/amboot_app.h`） |
+| `AMBOOT_BOOT_MAX_ATTEMPTS` | `3` | 连续失败上限（定义于 `amboot/app_table.h`） |
+| `AMBOOT_BM_INVALID_APP` | `0xFFFFFFFF` | 无效 App 索引 |
+| `AMBOOT_BM_SIZE` | `64` | BootManager 区域大小 |
+| `AMBOOT_MAX_APPS` | `8` | 共享字段存储边界（定义于 `amboot/app_table.h`） |
 | `AMBOOT_APP_VALID_MAGIC` | `0x55AA55AA` | App 槽位末尾有效魔法 |
 | `AMBOOT_APP_VECTOR_WORDS` | `2` | 向量表校验字数（MSP、PC） |
 | `AMBOOT_PERSIST_ENABLED` | `0` | 是否启用 Flash 持久化镜像（默认关闭） |
@@ -61,7 +61,7 @@
 | `AMBOOT_APP2_BASE/SIZE` | `0x75000` / `0x9000` | APP2 36 KiB |
 | `AMBOOT_FINGERPRINT_ADDR` | `0x7E000` | 独立 F107 扇区 |
 | `AMBOOT_PERSIST_ADDR/SIZE` | `0x7F000` / `0x1000` | 持久化扇区 |
-| `AMBOOT_BOOT_MGR_ADDR/SIZE` | `0x20000000` / `64` | BootManager 共享区 |
+| `AMBOOT_BM_ADDR/SIZE` | `0x20000000` / `64` | BootManager 共享区 |
 | `AMBOOT_RAM_L_BASE/SIZE` | `0x1FFF8000` / `0x8000` | SRAM_L 32 KB |
 | `AMBOOT_RAM_U_BASE/SIZE` | `0x20000000` / `0x8000` | SRAM_U 32 KB |
 | `AMBOOT_SBL_BASE/SIZE` | `0x1FFF8000` / `0x4000` | SBL 执行窗口 16 KB |
@@ -80,6 +80,7 @@ typedef enum {
 } amboot_boot_decision_t;
 
 amboot_boot_decision_t boot_decide(uint32_t *app_index);
+void boot_state_ensure_initialized(void); /* 共享区无效重建，有效时逐字段修复 */
 void boot_main(void);
 void boot_flash_mode_init(void);
 void boot_main_init(void);
@@ -102,7 +103,7 @@ void boot_flash_mode_step(void);
 int boot_jump_to_app(uint32_t app_index);
 ```
 
-校验 App 槽位向量表（MSP 对齐/落在合法 RAM，PC 为 Thumb 地址且属于该槽位），执行关中断、VTOR、DMB/ISB、MSP、跳转。成功不返回；向量表非法返回负值。
+校验 App 槽位向量表（MSP 对齐/落在合法 RAM，PC 为 Thumb 地址且属于该槽位），执行关中断、设置 VTOR（含屏障）、MSP、跳转。成功不返回；向量表非法返回负值。
 
 ### 2.3 BootManager：`amboot/boot_manager.h`
 
@@ -123,23 +124,17 @@ typedef struct {
     uint32_t reserved[6];
 } BootManager_t;
 
-extern volatile BootManager_t g_boot_mgr;
+extern volatile BootManager_t g_bm;
 ```
 
 | 接口 | 说明 |
 |---|---|
-| `void boot_mgr_write_pair(volatile uint32_t *field, volatile uint32_t *inv, uint32_t value)` | 先写反码，`hal_dmb()`，再写原值，`hal_dmb()` |
-| `bool boot_mgr_read_pair(const volatile uint32_t *field, const volatile uint32_t *inv, uint32_t *value)` | 读原值/反码并校验异或等于 `0xFFFFFFFF`；成功输出 `*value` |
-| `bool boot_mgr_is_valid(void)` | 结构魔数成对有效 |
-| `void boot_mgr_init(void)` | 写入默认值并最后发布结构魔数 |
-| `void boot_mgr_init_if_needed(void)` | 无效则重建；有效则逐字段定点修复非法值 |
-| `bool boot_mgr_get_upgrade_request(uint32_t *request)` / `bool boot_mgr_set_upgrade_request(uint32_t request)` | 读取/设置升级请求（仅 `NONE`/`UPGRADE` 合法） |
-| `bool boot_mgr_get_active_app(uint32_t *index)` / `bool boot_mgr_set_active_app(uint32_t index)` | 读取/设置当前尝试 App 索引（`INVALID` 或 `< AMBOOT_APP_COUNT`） |
-| `bool boot_mgr_get_attempt_count(uint32_t *count)` / `bool boot_mgr_set_attempt_count(uint32_t count)` | 读取/设置失败计数（`0..AMBOOT_BOOT_MAX_ATTEMPTS`） |
-| `bool boot_mgr_get_reset_response(uint32_t *response)` / `bool boot_mgr_set_reset_response(uint32_t response)` | 读取/设置待发 `0x51` 子功能（仅 `NONE`/`HARD`/`KEY_OFF_ON`/`SOFT` 合法） |
-| `void boot_mgr_clear_upgrade_request(void)` | 置升级请求为 `NONE` 并清除 `reset_response` |
-| `void boot_mgr_clear_reset_response(void)` | 置 `reset_response` 为 `NONE` |
-| `void boot_mgr_reset_attempts(void)` | 清零 `attempt_count` |
+| `void bm_write_pair(volatile uint32_t *field, volatile uint32_t *inv, uint32_t value)` | 先写反码，再写原值 |
+| `bool bm_read_pair(const volatile uint32_t *field, const volatile uint32_t *inv, uint32_t *value)` | 读原值/反码并校验异或等于 `0xFFFFFFFF`；成功输出 `*value` |
+| `bool bm_is_valid(void)` | 结构魔数成对有效 |
+| `void bm_init(void)` | 写入默认值并最后发布结构魔数 |
+
+`boot_manager` 仅管理 `g_bm` 及底层成对读写/有效性/初始化；升级请求与待发响应接口在 `amboot_app.h`，当前 App/尝试计数接口在 `app_table.h`。
 
 ### 2.4 PBL App 描述符表：`amboot/app_table.h`
 
@@ -163,6 +158,9 @@ typedef struct {
 | `int32_t app_select_candidate(uint32_t *index, uint32_t *attempt_count)` | 按优先级选择候选；选中当前 active App 时输出保存的尝试次数，否则输出 0；无候选返回 `-1` |
 | `void app_mark_exhausted(uint32_t index)` / `void app_clear_exhausted(uint32_t index)` / `bool app_is_exhausted(uint32_t index)` / `void app_table_reset_exhausted(void)` | 管理本次上电周期的耗尽位图 |
 | `bool app_find_by_address(uint32_t addr, uint32_t len, uint32_t *index)` | 查找地址范围所属的启用槽位 |
+| `bool app_state_get_active_app(uint32_t *index)` / `bool app_state_set_active_app(uint32_t index)` | 读取/设置当前尝试 App 索引（`AMBOOT_BM_INVALID_APP` 或 `< AMBOOT_MAX_APPS`） |
+| `bool app_state_get_attempt_count(uint32_t *count)` / `bool app_state_set_attempt_count(uint32_t count)` / `void app_state_reset_attempts(void)` | 读取/设置/清零失败计数（`0..AMBOOT_BOOT_MAX_ATTEMPTS`） |
+| `void app_state_repair(void)` | 无效时重建；有效时定点修复当前 App 索引与尝试计数 |
 
 ### 2.5 SBL BootTable：`amboot/boot_table.h`
 
@@ -292,6 +290,15 @@ void amboot_app_boot_confirm(void);     /* 启动稳定运行 1s 后调用一次
 void amboot_app_request_upgrade(void);   /* 置 upgrade_request = UPGRADE 并清除待发 0x51，随后由 App 软复位 */
 void amboot_app_request_reset_to_boot(uint32_t reset_type); /* 置 upgrade_request = UPGRADE 并登记待发 0x51 <sub>，由 PBL 复位后发送 */
 
+/* 共享区升级请求/待发响应的使用方接口 */
+bool amboot_boot_get_upgrade_request(uint32_t *request);
+bool amboot_boot_set_upgrade_request(uint32_t request);
+void amboot_boot_clear_upgrade_request(void);
+bool amboot_boot_get_reset_response(uint32_t *response);
+bool amboot_boot_set_reset_response(uint32_t response);
+void amboot_boot_clear_reset_response(void);
+void amboot_boot_repair(void);
+
 /* amboot/boot_protocol.h */
 void boot_protocol_init(void);
 void boot_protocol_poll(void);
@@ -299,8 +306,8 @@ void boot_protocol_poll(void);
 
 App 集成要求：
 
-1. 链接 `boot/src/svc/amboot/boot_manager.c`（App 侧为 `app/src/svc/amboot/boot_manager.c`）、`boot/src/svc/amboot/amboot_app.c`（App 侧为 `app/src/svc/amboot/amboot_app.c`） 以及平台 `hal_system`（提供 `hal_dmb()`）。
-2. 链接脚本必须声明与 PBL 完全一致的 `BOOT_MGR` 区域（`0x20000000`，64 B），以 `.boot_mgr (NOLOAD)` 承载 `g_boot_mgr`，从 `.bss`/栈排除。
+1. 链接 `boot/src/svc/amboot/boot_manager.c`（App 侧为 `app/src/svc/amboot/boot_manager.c`）与 `boot/src/svc/amboot/amboot_app.c`（App 侧为 `app/src/svc/amboot/amboot_app.c`）。
+2. 链接脚本必须声明与 PBL 完全一致的 `BM` 区域（`0x20000000`，64 B），以 `.bm (NOLOAD)` 承载 `g_bm`，从 `.bss`/栈排除。
 3. App 启动文件必须把 `SCB->VTOR` 设置为自身槽位基址（例如 APP0 `0x0000C000`），禁止写 0 后不恢复。
 4. App 不得擦写 Flash/持久化扇区；只通过 BootManager 请求升级后复位。
 
@@ -343,10 +350,8 @@ void hal_flash_prepare(void);
 void hal_disable_irq(void);
 void hal_enable_irq(void);
 void hal_set_vtor(uint32_t base);
-void hal_set_msp(uint32_t msp);
-void hal_branch_to(uint32_t pc) AMBOOT_NORETURN;
+void hal_jump_to_app(uint32_t msp, uint32_t pc) AMBOOT_NORETURN;
 void hal_system_reset(void) AMBOOT_NORETURN;
-void hal_dmb(void);
 void hal_isb(void);
 void hal_retention_prepare(void);
 ```
@@ -355,10 +360,9 @@ void hal_retention_prepare(void);
 |---|---|
 | `hal_disable_irq` / `hal_enable_irq` | 全局中断屏蔽/开启 |
 | `hal_set_vtor(base)` | 设置 `SCB->VTOR`；Cortex-M 写后需 `DSB/ISB` |
-| `hal_set_msp(msp)` | 设置主栈指针 |
-| `hal_branch_to(pc)` | 跳转不返回（保持 Thumb 位） |
+| `hal_jump_to_app(msp, pc)` | 在同一裸汇编流程中设置 MSP/PSP 并跳转（保持 Thumb 位），不返回，避免在新栈上执行 C 栈帧 |
 | `hal_system_reset()` | 系统复位不返回（Cortex-M 写 AIRCR SYSRESETREQ） |
-| `hal_dmb` / `hal_isb` | 数据/指令屏障 |
+| `hal_isb` | 指令同步屏障 |
 | `hal_retention_prepare()` | 配置跨复位 SRAM 保留；S32K144 清零 `SIM->CHIPCTL.SRAMU_RETEN`（bit20），正常路径可安全调用 |
 
 ### 3.3 时钟与引脚：`hal/hal_clock.h`、`hal/hal_pinmux.h`
@@ -534,7 +538,7 @@ void uds_server_poll(void);
 - `hal_comm_s32k144.c`：FlexCAN0 轮询，标准/扩展 RX MB0/MB1、TX MB2，500 kbps（SIRC 8 MHz，16 tq）。
 - `hal_time_s32k144.c`：SysTick 1 ms 轮询时基（无中断）。
 - `hal_wdog_s32k144.c`：WDOG 基址 `0x40052000`，解锁/配置/刷新。
-- `hal_system_s32k144.c`：Cortex-M4 VTOR/MSP/跳转/AIRCR 复位/DMB/ISB/Retention。
+- `hal_system_s32k144.c`：Cortex-M4 VTOR/MSP/跳转/AIRCR 复位/ISB/Retention。
 - `hal_memory_s32k144.c`：SRAM_L/SRAM_U 分区校验与读写。
 - `hal_irq_s32k144.c`：刷写模式保持全局中断屏蔽。
 

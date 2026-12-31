@@ -50,7 +50,8 @@
       "src/app/pbl/boot_persist.c",
       "src/svc/crc32.c",
       "src/app/pbl/sbl_loader.c",
-      "src/svc/amboot/boot_manager.c"
+      "src/svc/amboot/boot_manager.c",
+      "src/svc/amboot/amboot_app.c"
     ],
     "pbl_proto": [
       "src/svc/protocol/boot_protocol.c",

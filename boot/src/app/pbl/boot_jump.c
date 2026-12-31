@@ -20,7 +20,8 @@ int boot_jump_to_app(uint32_t app_index)
     uint32_t pc_address;
     uint32_t app_end;
 
-    if (desc == 0) {
+    if ((desc == 0) || (desc->enabled == 0U) ||
+        (desc->size < (AMBOOT_FLASH_WRITE_ALIGN + sizeof(vectors)))) {
         return -1;
     }
 
@@ -37,6 +38,10 @@ int boot_jump_to_app(uint32_t app_index)
     if (!hal_ram_range_valid(msp - 4U, 4U)) {
         return -1;
     }
+    if ((msp > AMBOOT_BM_ADDR) &&
+        (msp <= (AMBOOT_BM_ADDR + AMBOOT_BM_SIZE))) {
+        return -1;
+    }
 
     if ((pc & 1UL) == 0UL) {
         return -1;
@@ -44,17 +49,14 @@ int boot_jump_to_app(uint32_t app_index)
 
     pc_address = pc & ~1UL;
     app_end = desc->base_addr + desc->size;
-    if ((pc_address < desc->base_addr) || (pc_address >= app_end)) {
+    if ((pc_address < (desc->base_addr + sizeof(vectors))) ||
+        (pc_address > (app_end - AMBOOT_FLASH_WRITE_ALIGN - 2U))) {
         return -1;
     }
 
     hal_disable_irq();
     hal_set_vtor(desc->base_addr);
-    hal_dmb();
-    hal_isb();
-    hal_set_msp(msp);
-    hal_branch_to(pc);
+    hal_jump_to_app(msp, pc);
 
-    /* hal_branch_to() does not return. */
     return -1;
 }

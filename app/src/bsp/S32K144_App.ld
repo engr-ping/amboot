@@ -9,7 +9,7 @@
  * Memory layout (matches boot/src/bsp/include/amboot/ambootcfg_s32k144.h):
  *   PBL      0x00000000 .. 0x0000BFFF (embedded binary)
  *   FLASH    0x0000C000 .. 0x0006BFFF (APP0, 384 KB)
- *   BOOT_MGR 0x20000000 .. 0x2000003F (64 B shared retention area, NOLOAD)
+ *   BM 0x20000000 .. 0x2000003F (64 B shared retention area, NOLOAD)
  *   RAM      0x20000040 .. 0x20007FFF (SRAM_U after BootManager, stack top 0x20008000)
  *
  * The last 8 bytes of the slot are reserved for the BootManager/valid-magic
@@ -23,7 +23,7 @@ MEMORY
     FLASH    (rx)  : ORIGIN = 0x0000C000, LENGTH = 0x00060000 - 8
     VALIDITY (r)   : ORIGIN = ORIGIN(FLASH) + LENGTH(FLASH), LENGTH = 8
     RAM      (rwx) : ORIGIN = 0x20000040, LENGTH = 0x00007FC0
-    BOOT_MGR (rw)  : ORIGIN = 0x20000000, LENGTH = 0x00000040
+    BM (rw)  : ORIGIN = 0x20000000, LENGTH = 0x00000040
 }
 
 /* Application vector table base (written to SCB->VTOR by startup). */
@@ -91,10 +91,10 @@ SECTIONS
     } > RAM
 
     /* Shared with the PBL; NOLOAD and excluded from startup clearing. */
-    .boot_mgr (NOLOAD) :
+    .bm (NOLOAD) :
     {
-        KEEP(*(.boot_mgr))
-    } > BOOT_MGR
+        KEEP(*(.bm))
+    } > BM
 
     _end = .;
     end = _end;
