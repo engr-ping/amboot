@@ -7,7 +7,7 @@
 #define AMBOOT_TEST_UDS_UTIL_H
 
 #include "test_common.h"
-#include "pbl/protocol/uds_server.h"
+#include "svc/protocol/uds_server.h"
 #include "hal/hal_comm.h"
 #include "hal/hal_time.h"
 

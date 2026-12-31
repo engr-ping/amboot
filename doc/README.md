@@ -45,7 +45,7 @@ cmake --build build --target arm-sbl
 从仓库根目录执行（需 CMake 3.28+、ARM GCC 工具链及 Python 3）：
 
 ```bash
-cmake -S app -B app/build --toolchain cmake/arm-none-eabi-s32k144.cmake
+cmake -S app -B app/build --toolchain app/tools/arm-none-eabi-s32k144.cmake
 cmake --build app/build --target flash-images
 ```
 
@@ -68,11 +68,10 @@ cmake --build app/build --target flash-images
 
 ```text
 amboot/
-├── common/                  # PBL、SBL 与 App 共用
-│   ├── include/amboot/      # compiler.h、boot_manager.h（含 BootManager 契约常量）、amboot_app.h
-│   └── core/                # boot_manager.c（PBL 与 App 共用）、amboot_app.c（仅 App 调用）
-├── boot/                    # Bootloader：PBL + SBL（见 boot/README.md）
-├── app/                     # 独立 App 工程（链接 common/）
+├── boot/                    # Bootloader：PBL + SBL（按 src/ 分层，见 boot/README.md）
+│   └── src/svc/amboot/      # 工程内本地 BootManager / App 集成副本
+├── app/                     # 独立 App 工程（按 src/ 分层）
+│   └── src/svc/amboot/      # 工程内本地 BootManager / App 集成副本
 ├── doc/                     # 架构与接口文档
 └── security/                # 0x27 安全算法辅助
 ```

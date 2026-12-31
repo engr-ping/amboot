@@ -11,7 +11,7 @@
 
 ## 1. 编译期配置宏
 
-头文件：`boot/common/include/amboot/ambootcfg.h`、`ambootcfg_s32k144.h`、`ambootcfg_sim.h`。
+头文件：`boot/src/bsp/include/amboot/ambootcfg.h`、`ambootcfg_s32k144.h`、`ambootcfg_sim.h`。
 
 ### 1.1 通用配置（`ambootcfg.h`）
 
@@ -166,7 +166,7 @@ typedef struct {
 
 ### 2.5 SBL BootTable：`amboot/boot_table.h`
 
-> 仅 SBL 链接和读取；PBL 不链接 `sbl/boot_table.c`、不解析 BootTable。
+> 仅 SBL 链接和读取；PBL 不链接 `src/svc/boot_table.c`、不解析 BootTable。
 
 ```c
 #define AMBOOT_BOOT_TABLE_MAGIC        0x42543031UL /* "BT01" */
@@ -221,7 +221,7 @@ int flash_engine_mark_app_valid(uint32_t index);
 | `flash_engine_erase_app(index)` | 按 BootTable 条目擦除整个刷写段 |
 | `flash_engine_mark_app_valid(index)` | 在 `base + size - 8` 写入 8 字节短语 `{0xFFFFFFFF, valid_magic}`（`valid_magic` 位于 `slot_end - 4`） |
 
-该模块是 SBL 专用，PBL 构建不包含 `sbl/flash_engine.c`。
+该模块是 SBL 专用，PBL 构建不包含 `src/drv/src/drv/sbl/flash_engine.c`。
 
 ### 2.7 SBL RAM 加载器：`amboot/sbl_loader.h`
 
@@ -299,7 +299,7 @@ void boot_protocol_poll(void);
 
 App 集成要求：
 
-1. 链接 `common/core/boot_manager.c`、`common/core/amboot_app.c` 以及平台 `hal_system`（提供 `hal_dmb()`）。
+1. 链接 `boot/src/svc/amboot/boot_manager.c`（App 侧为 `app/src/svc/amboot/boot_manager.c`）、`boot/src/svc/amboot/amboot_app.c`（App 侧为 `app/src/svc/amboot/amboot_app.c`） 以及平台 `hal_system`（提供 `hal_dmb()`）。
 2. 链接脚本必须声明与 PBL 完全一致的 `BOOT_MGR` 区域（`0x20000000`，64 B），以 `.boot_mgr (NOLOAD)` 承载 `g_boot_mgr`，从 `.bss`/栈排除。
 3. App 启动文件必须把 `SCB->VTOR` 设置为自身槽位基址（例如 APP0 `0x0000C000`），禁止写 0 后不恢复。
 4. App 不得擦写 Flash/持久化扇区；只通过 BootManager 请求升级后复位。
@@ -308,7 +308,7 @@ App 集成要求：
 
 ## 3. HAL 接口（L1）
 
-所有平台实现位于 `boot/hal/pal/<platform>/`；除 `hal_clock_init` / `hal_pinmux_init` / `hal_comm_init` / `hal_time_init` / `hal_irq_init` / `hal_wdog_init` / `hal_flash_init` 仅允许在刷写模式入口调用外，正常启动路径只能使用核心寄存器控制与只读 Flash/RAM 校验接口。
+所有平台实现位于 `boot/src/hal/pal/<platform>/`；除 `hal_clock_init` / `hal_pinmux_init` / `hal_comm_init` / `hal_time_init` / `hal_irq_init` / `hal_wdog_init` / `hal_flash_init` 仅允许在刷写模式入口调用外，正常启动路径只能使用核心寄存器控制与只读 Flash/RAM 校验接口。
 
 ### 3.1 Flash：`hal/hal_flash.h`
 
@@ -439,13 +439,13 @@ bool hal_ram_range_valid(uint32_t addr, uint32_t len);
 uint32_t hal_crc32(const uint8_t *data, uint32_t len);
 ```
 
-默认由 `hal/pal/common/hal_crc_sw.c` 调用软件 CRC32；平台可覆盖为硬件 CRC（需保证 IEEE 802.3 位序/初值/终值一致）。
+默认由 `src/hal/pal/common/hal_crc_sw.c` 调用软件 CRC32；平台可覆盖为硬件 CRC（需保证 IEEE 802.3 位序/初值/终值一致）。
 
 ---
 
 ## 4. 协议 API（L4）
 
-### 4.1 ISO-TP：`pbl/protocol/isotp.h`
+### 4.1 ISO-TP：`src/svc/protocol/isotp.h`
 
 ```c
 typedef enum {
@@ -482,9 +482,9 @@ void isotp_reset(isotp_channel_t *channel);
 - 接收为非阻塞状态机（`isotp_poll` 驱动）；发送为阻塞流程（FF → 等待 FC → 按 BS 分块 CF，遵守 STmin）。
 - `isotp_recv(..., timeout_ms=0)` 完成一次轮询后立即返回；`timeout_ms>0` 时按毫秒等待完成。
 
-### 4.2 Flash 服务：`pbl/protocol/flash_service.h`
+### 4.2 Flash 服务：`src/svc/protocol/flash_service.h`
 
-接口详见 [flash_service.h](../boot/pbl/protocol/flash_service.h)。切换会话或 S3 超时清空全部事务；错误后，指纹写入前重装 SBL，写入后重新擦除 App。
+接口详见 [flash_service.h](../boot/src/svc/protocol/flash_service.h)。切换会话或 S3 超时清空全部事务；错误后，指纹写入前重装 SBL，写入后重新擦除 App。
 
 | 接口 | 说明 |
 |---|---|
@@ -497,7 +497,7 @@ void isotp_reset(isotp_channel_t *channel);
 | `flash_service_check_crc` | 仅对下载有效字节回读，校验 IEEE CRC32 |
 | `flash_service_finalize` | 检查 CRC 状态、范围、指纹及向量，经 SBL 标记有效，清除升级请求和计数 |
 
-### 4.3 UDS 服务：`pbl/protocol/uds_server.h`
+### 4.3 UDS 服务：`src/svc/protocol/uds_server.h`
 
 ```c
 void uds_server_init(void);
@@ -525,7 +525,7 @@ void uds_server_poll(void);
 
 ## 5. S32K144 PAL 内部接口说明
 
-`boot/hal/pal/s32k144/` 提供 `hal/*` 的具体实现，不直接暴露给核心：
+`boot/src/hal/pal/s32k144/` 提供 `hal/*` 的具体实现，不直接暴露给核心：
 
 - `s32k144_regs.h`：自包含寄存器基址、字段位定义（不依赖 NXP SDK，不在核心引用）。
 - `hal_clock_s32k144.c`：SIRC 8 MHz、RCCR 分频 `/1`、PCC 门控（FTFC/FlexCAN0/PORTA/PORTD/PORTE）。
@@ -569,7 +569,7 @@ void app_handle_ecu_reset(uint32_t reset_type)
 }
 ```
 
-**App 侧 `0x11` 正响应位置配置**：编程入口 `11 02` 必须先进入 `10 02` 编程会话，否则返回 `7F 11 24`。未抑制正响应时固定由 PBL 补发 `51 02`。以下 `app/config/Uds_Cfg.h` 中的 `UDS_RESET_RESPONSE_IN_BOOT` 配置适用于 `11 01/03`。
+**App 侧 `0x11` 正响应位置配置**：编程入口 `11 02` 必须先进入 `10 02` 编程会话，否则返回 `7F 11 24`。未抑制正响应时固定由 PBL 补发 `51 02`。以下 `app/src/svc/config/Uds_Cfg.h` 中的 `UDS_RESET_RESPONSE_IN_BOOT` 配置适用于 `11 01/03`。
 
 - 默认 `1`：App 收到 `0x11 0x01`/`0x11 0x03` 后调用 `amboot_app_request_reset_to_boot(sub)`，不发送 `0x51`；PBL 进入刷写模式并完成通信/时间初始化后，在 `uds_server_init()` 中发送一次 `[0x51, sub]` 并清除 BootManager `reset_response`。
 - 设为 `0`：App 调用 `amboot_app_request_upgrade()` 并在复位前自行发送 `0x51 <sub>`；`reset_response` 保持 `NONE`，PBL 不补发。正响应被抑制（`0x80`）时两种配置均不发送 `0x51`。

@@ -2,7 +2,7 @@
 
 本文档说明 `` 在 S32K144（Cortex-M4F，512 KB P-Flash，64 KB SRAM）上的 Flash/RAM 布局、链接脚本契约、启动文件行为、BootTable 条目和 Retention 方案。
 
-相关配置文件：`boot/common/include/amboot/ambootcfg_s32k144.h`
+相关配置文件：`boot/src/bsp/include/amboot/ambootcfg_s32k144.h`
 
 ```c
 #define AMBOOT_FLASH_BASE                 0x00000000UL
@@ -63,7 +63,7 @@ slot_end - 4:  0x55AA55AA   (AMBOOT_APP_VALID_MAGIC，little-endian: AA 55 AA 55
 
 ### 1.3 SBL BootTable 默认条目
 
-`boot/sbl/boot_table.c` 中定义 SBL 可擦写的 Flash 段（`BootTableEntry_t`）：
+`boot/src/svc/boot_table.c` 中定义 SBL 可擦写的 Flash 段（`BootTableEntry_t`）：
 
 | 条目索引 | base_addr | size | valid_magic | enabled | 说明 |
 |---|---|---|---|---|---|
@@ -73,7 +73,7 @@ slot_end - 4:  0x55AA55AA   (AMBOOT_APP_VALID_MAGIC，little-endian: AA 55 AA 55
 | 3..7 | `0` | `0` | `0` | 0 | 预留（最多 8 段） |
 
 - BootTable 位于 SBL 镜像的只读数据中，由配置宏生成。PBL 通过 `table_query` 查询，要求刷写目标与自身启用的 App 槽位一致。
-- 注意：PBL 的正常启动候选 App 表由 `pbl/core/app_table.c` 与 `ambootcfg_s32k144.h` 的 `AMBOOT_APP*` 宏生成；若同时变更 PBL 需要启动的 App 槽位，仍需同步更新该启动配置与对应 App 链接脚本。
+- 注意：PBL 的正常启动候选 App 表由 `src/app/pbl/app_table.c` 与 `ambootcfg_s32k144.h` 的 `AMBOOT_APP*` 宏生成；若同时变更 PBL 需要启动的 App 槽位，仍需同步更新该启动配置与对应 App 链接脚本。
 
 ---
 
@@ -118,13 +118,13 @@ SRAM_L (0x1FFF8000 .. 0x1FFFFFFF)       SRAM_U (0x20000000 .. 0x20007FFF)
 
 - PBL 校验 App 向量表：MSP 非零、8 字节对齐、`msp - 4` 的 4 字节范围合法 RAM；PC bit0=1（Thumb），`pc & ~1` 位于该 App 槽位 `[base, base+size)`。
 - PBL 校验 SBL v2 函数表：非空入口必须为 Thumb 地址，去除最低位后位于镜像内、48 字节表头之后；不切换 MSP。
-- S32K144 `hal_ram_range_valid` 拒绝跨 SRAM_L/SRAM_U 边界的范围（详见 `boot/hal/pal/s32k144/hal_memory_s32k144.c`）。
+- S32K144 `hal_ram_range_valid` 拒绝跨 SRAM_L/SRAM_U 边界的范围（详见 `boot/src/hal/pal/s32k144/hal_memory_s32k144.c`）。
 
 ---
 
 ## 3. 链接脚本契约
 
-### 3.1 PBL 链接脚本：`boot/pbl/s32k144_pbl.ld`
+### 3.1 PBL 链接脚本：`boot/src/bsp/pbl/s32k144_pbl.ld`
 
 | 区域/符号 | 值 | 说明 |
 |---|---|---|
@@ -141,7 +141,7 @@ SRAM_L (0x1FFF8000 .. 0x1FFFFFFF)       SRAM_U (0x20000000 .. 0x20007FFF)
 - PBL 启动文件不调用 `SystemInit`，不触碰 SCG/PCC/PORT/CAN，不写 `SCB->VTOR`（保持复位默认 0）；WDOG 仅由 `boot_main()` 入口的 `hal_wdog_disable()` 关闭。
 - 正常启动路径只使用内核寄存器（IRQ 屏蔽、VTOR/MSP、DMB/ISB）与 `hal_retention_prepare()`；外设初始化只在 `boot_flash_mode_init()` 之后发生。
 
-### 3.2 SBL 链接脚本：`boot/sbl/s32k144_sbl.ld`
+### 3.2 SBL 链接脚本：`boot/src/bsp/sbl/s32k144_sbl.ld`
 
 | 区域/符号 | 值 | 说明 |
 |---|---|---|
@@ -157,7 +157,7 @@ SRAM_L (0x1FFF8000 .. 0x1FFFFFFF)       SRAM_U (0x20000000 .. 0x20007FFF)
 - SBL 由 PBL 以函数指针调用，不跳转，不修改 `SCB->VTOR`；SBL 不初始化时钟与 CAN，刷写模式初始化由 PBL 完成（C3）。
 - SBL 独立镜像不链接 UDS、ISO-TP 或启动决策，只提供函数表、BootTable、Flash 引擎、可选持久化写入及相关驱动。详见 [sbl-build.md](sbl-build.md)。
 
-### 3.3 App 链接脚本（参考）：`amboot/app/platform/S32K144_App.ld`
+### 3.3 App 链接脚本（参考）：`amboot/app/src/bsp/S32K144_App.ld`
 
 | 区域/符号 | 值 | 说明 |
 |---|---|---|
@@ -183,7 +183,7 @@ SRAM_L (0x1FFF8000 .. 0x1FFFFFFF)       SRAM_U (0x20000000 .. 0x20007FFF)
 | PBL → App | PBL 写 `app_base` | `boot_jump_to_app()` 同样校验向量表后切换；App 启动再次设为自身 `_app_base` |
 | App 程序运行 | `app_base` | 禁止写 0 后不恢复 |
 
-复位验证使用 [合并镜像调试脚本](../app/scripts/s32k144_flash_debug.cmm)：
+复位验证使用 [合并镜像调试脚本](../app/tools/s32k144_flash_debug.cmm)：
 
 TRACE32 的 `s32k.cmm` 默认保护 `0x400..0x40F`，常规 `FLASH.ReProgram` 不会更新 FOPT。烧录范围包含完整首扇区时，脚本先在调试器虚拟内存中核对 ELF 的 FCF。只有芯片旧配置与目标配置仅差 `FOPT=0xFF` 时才提示确认。选 **Yes** 后执行正常烧录，并用 `FLASH.AUTO ... /CENSORSHIP` 仅修改 `0x40D` 为 `0x7F`，复位前回读全部 16 字节。此操作会重写首扇区，保持供电稳定。选 **No** 则在任何烧录前退出。已为 `0x7F` 不再提示，`&DOFLASH=0` 不写 Flash。
 

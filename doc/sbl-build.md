@@ -14,9 +14,9 @@
 相关文件：
 
 - `boot/CMakeLists.txt`：CMake + GCC/ARM 工具链构建定义（`arm-sbl` 目标）
-- `boot/sbl/sbl_api.c`：SBL 函数表（镜像起始，含 `init`）
-- `boot/sbl/boot_table.c`：SBL 内嵌 BootTable
-- `boot/sbl/s32k144_sbl.ld`：SBL 链接脚本（无向量表、无 Reset、无 main）
+- `boot/src/drv/src/drv/sbl/sbl_api.c`：SBL 函数表（镜像起始，含 `init`）
+- `boot/src/svc/boot_table.c`：SBL 内嵌 BootTable
+- `boot/src/bsp/sbl/s32k144_sbl.ld`：SBL 链接脚本（无向量表、无 Reset、无 main）
 - `boot/tools/seal_sbl.c`：主机端镜像 CRC 封装工具
 
 ---
@@ -27,15 +27,15 @@
 
 | 模块 | PBL（Flash 0x0，常驻） | SBL（RAM 0x1FFF8000，按需调用） | App（`amboot/app`） |
 |---|---|---|---|
-| UDS / ISO-TP（`pbl/protocol/*`） | **包含**（全部 UDS） | **排除**（C9） | App 业务诊断（不含刷写服务） |
-| Flash 驱动（`sbl/flash_engine.c`、`hal/pal/s32k144/mcal/hal_flash_fls.c`） | **排除**（C10） | **包含** | 排除 |
-| Flash 表（`sbl/boot_table.c`） | **排除** | **包含** | 排除 |
-| SBL 函数表（`sbl/sbl_api.c`） | 排除 | **包含** | 排除 |
-| SBL 镜像下载与校验（`pbl/core/sbl_loader.c`） | **包含** | 排除 | 排除 |
-| App 候选表与跳转（`pbl/core/app_table.c`、`pbl/core/boot_jump.c`） | **包含** | 排除 | 排除 |
-| 启动决策（`pbl/core/boot_main.c`） | **包含** | 排除 | 排除 |
-| BootManager（`common/core/boot_manager.c`） | 包含 | 排除（SBL 不访问 BootManager，见 architecture §9.2） | 包含（`amboot_app_*` 所需） |
-| 持久化 | `pbl/core/boot_persist.c` 只读加载 | `sbl/boot_persist.c` 保存 / 擦除 | 排除 |
+| UDS / ISO-TP（`src/svc/protocol/*`） | **包含**（全部 UDS） | **排除**（C9） | App 业务诊断（不含刷写服务） |
+| Flash 驱动（`src/drv/src/drv/sbl/flash_engine.c`、`src/hal/pal/s32k144/mcal/hal_flash_fls.c`） | **排除**（C10） | **包含** | 排除 |
+| Flash 表（`src/svc/boot_table.c`） | **排除** | **包含** | 排除 |
+| SBL 函数表（`boot/src/drv/src/drv/sbl/sbl_api.c`） | 排除 | **包含** | 排除 |
+| SBL 镜像下载与校验（`src/app/pbl/sbl_loader.c`） | **包含** | 排除 | 排除 |
+| App 候选表与跳转（`src/app/pbl/app_table.c`、`src/app/pbl/boot_jump.c`） | **包含** | 排除 | 排除 |
+| 启动决策（`src/app/pbl/boot_main.c`） | **包含** | 排除 | 排除 |
+| BootManager（`boot/src/svc/amboot/boot_manager.c`（App 侧为 `app/src/svc/amboot/boot_manager.c`）） | 包含 | 排除（SBL 不访问 BootManager，见 architecture §9.2） | 包含（`amboot_app_*` 所需） |
+| 持久化 | `src/app/pbl/boot_persist.c` 只读加载 | `src/drv/sbl/boot_persist.c` 保存 / 擦除 | 排除 |
 | 镜像 CRC32 | 包含 | 镜像 CRC 由主机工具写入，PBL 校验 | 排除 |
 | 公共 PAL | 包含 | 仅 Flash 和系统相关 | 时钟、引脚、时基、CAN、看门狗和系统 |
 
@@ -66,7 +66,7 @@ cmake -S . -B build -DAMBOOT_BUILD_ARM=ON
 cmake --build build --target arm-sbl
 ```
 
-`arm-sbl` 是独立的 custom target，只编译 SBL 源文件，不需要先构建 PBL 或 App。修改 `sbl/` 或 SBL 使用的 `core/`、`hal/pal/` 源文件后执行同一条命令即可重新生成 SBL。
+`arm-sbl` 是独立的 custom target，只编译 SBL 源文件，不需要先构建 PBL 或 App。修改 `boot/src/drv/sbl/`、`boot/src/svc/` 或 `boot/src/hal/pal/` 源文件后执行同一条命令即可重新生成 SBL。
 
 生成产物（默认位于 `boot/build/arm/`）：
 
@@ -118,7 +118,7 @@ typedef struct {
 - **段内容**：`.sbl_api`（偏移 0）、`.text`、`.rodata`、`.data`（LMA==VMA，位于平坦镜像中）。
 - **不包含** `.bss`（`NOLOAD`）、`.boot_mgr`（`NOLOAD`，位于 `0x20000000` 保留区）、符号表、调试信息。
 - `.bss` 由 PBL 调用 SBL `init()` 时清零，位于 SRAM_L 窗口内，计入容量。
-- **BootTable 内嵌在 `.rodata` 中**（`sbl/boot_table.c`），随 `.bin` 一起下载。
+- **BootTable 内嵌在 `.rodata` 中**（`src/svc/boot_table.c`），随 `.bin` 一起下载。
 
 ### 3.2 构建后检查（生产门禁）
 
@@ -172,7 +172,7 @@ python3 -c "import zlib,sys; d=bytearray(open(sys.argv[1],'rb').read()); crc=int
 ### 3.4 生产发布清单
 
 - [ ] 已替换占位安全算法（`AMBOOT_SECURITY_SEED` / `AMBOOT_SECURITY_KEY_MASK`；当前 `0x27` 仅为联调占位，禁止直接量产）
-- [ ] `sbl/boot_table.c` 中的刷写段地址/大小与产品 Flash 布局、App 链接脚本一致；BootTable 魔数/版本变更时同步测试
+- [ ] `src/svc/boot_table.c` 中的刷写段地址/大小与产品 Flash 布局、App 链接脚本一致；BootTable 魔数/版本变更时同步测试
 - [ ] SBL ELF / BIN / MAP 已归档；`.bin` 大小 `<= 0x4000`，`_ebss <= 0x1FFFC000`
 - [ ] 函数表头检查通过（magic、version、image_size，所有函数指针在镜像范围内）
 - [ ] PBL BIN 大小 `<= 0xC000`；App 槽位末尾 8 字节保留给有效标记（由 SBL 的 `mark_app_valid()` 写入）

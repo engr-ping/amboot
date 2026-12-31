@@ -40,4 +40,4 @@ Example: `{ "image": "D:/500-project/101-pesionProject/amboot/boot/build/arm/amb
 
 - TRACE32 PowerView is running with the S32K144 configuration and the Remote API enabled.
 - Debug cable connected to J14 (SWD), no other debugger session.
-- The ELF was built for the same memory layout (`boot/pbl/s32k144_pbl.ld`, `app/platform/S32K144_App.ld`).
+- The ELF was built for the same memory layout (`boot/src/bsp/pbl/s32k144_pbl.ld`, `app/src/bsp/S32K144_App.ld`).

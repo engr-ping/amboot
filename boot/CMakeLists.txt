@@ -65,17 +65,19 @@ amboot_json_string(ARM_PBL_LD      arm pbl_ld)
 amboot_json_string(ARM_SBL_LD      arm sbl_ld)
 
 # Include roots.  Each image only sees the headers it needs:
-#   ../common/include  shared with the App (ambootcfg, compiler, boot_manager, amboot_app)
-#   common/include     PBL and SBL contracts (sbl_api, boot_persist, crc32)
-#   pbl/include        PBL-private headers
-#   sbl/include        SBL-private headers
-set(AMBOOT_INC_SHARED   ${CMAKE_CURRENT_SOURCE_DIR}/../common/include)
-set(AMBOOT_INC_COMMON   ${CMAKE_CURRENT_SOURCE_DIR}/common/include)
-set(AMBOOT_INC_PBL      ${CMAKE_CURRENT_SOURCE_DIR}/pbl/include)
-set(AMBOOT_INC_SBL      ${CMAKE_CURRENT_SOURCE_DIR}/sbl/include)
-set(AMBOOT_INC_ROOT     ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/hal/pal/sim)
+#   src/bsp/include    platform configuration and shared boot headers
+#   src/app/include    PBL-private application-layer headers
+#   src/svc/include    service-layer headers (protocol, BootTable, CRC32)
+#   src/drv/include    driver-layer headers (Flash engine, SBL API, persistence)
+#   src                include root for hal/*, svc/protocol/* and other layer paths
+set(AMBOOT_INC_BSP      ${CMAKE_CURRENT_SOURCE_DIR}/src/bsp/include)
+set(AMBOOT_INC_APP      ${CMAKE_CURRENT_SOURCE_DIR}/src/app/include)
+set(AMBOOT_INC_SVC      ${CMAKE_CURRENT_SOURCE_DIR}/src/svc/include)
+set(AMBOOT_INC_DRV      ${CMAKE_CURRENT_SOURCE_DIR}/src/drv/include)
+set(AMBOOT_INC_ROOT     ${CMAKE_CURRENT_SOURCE_DIR}/src)
 set(AMBOOT_INCLUDE_DIRS
-    ${AMBOOT_INC_SHARED} ${AMBOOT_INC_COMMON} ${AMBOOT_INC_PBL} ${AMBOOT_INC_SBL}
+    ${AMBOOT_INC_BSP} ${AMBOOT_INC_APP}
+    ${AMBOOT_INC_SVC} ${AMBOOT_INC_DRV}
     ${AMBOOT_INC_ROOT}
     ${CMAKE_CURRENT_SOURCE_DIR}/tests
 )
@@ -90,7 +92,8 @@ if(AMBOOT_BUILD_TESTS)
         ${HOST_PBL_CORE} ${HOST_PROTO} ${HOST_APP_SHARED} ${HOST_SIM}
     )
     target_include_directories(amboot_host_pbl PUBLIC
-        ${AMBOOT_INC_SHARED} ${AMBOOT_INC_COMMON} ${AMBOOT_INC_PBL} ${AMBOOT_INC_ROOT})
+        ${AMBOOT_INC_BSP} ${AMBOOT_INC_APP}
+        ${AMBOOT_INC_SVC} ${AMBOOT_INC_DRV} ${AMBOOT_INC_ROOT})
     target_compile_definitions(amboot_host_pbl PUBLIC AMBOOT_PLATFORM_SIM)
     target_compile_options(amboot_host_pbl PRIVATE -Wall -Wextra -Werror)
 
@@ -98,7 +101,8 @@ if(AMBOOT_BUILD_TESTS)
         ${HOST_SBL_CORE} ${HOST_SIM}
     )
     target_include_directories(amboot_host_sbl PUBLIC
-        ${AMBOOT_INC_SHARED} ${AMBOOT_INC_COMMON} ${AMBOOT_INC_SBL} ${AMBOOT_INC_ROOT})
+        ${AMBOOT_INC_BSP} ${AMBOOT_INC_APP}
+        ${AMBOOT_INC_SVC} ${AMBOOT_INC_DRV} ${AMBOOT_INC_ROOT})
     target_compile_definitions(amboot_host_sbl PUBLIC AMBOOT_PLATFORM_SIM)
     target_compile_options(amboot_host_sbl PRIVATE -Wall -Wextra -Werror)
     target_link_libraries(amboot_host_pbl PRIVATE amboot_host_sbl)
@@ -107,7 +111,8 @@ if(AMBOOT_BUILD_TESTS)
         ${HOST_PBL_CORE} ${HOST_SBL_PERSIST} ${HOST_SIM}
     )
     target_include_directories(amboot_host_persist PUBLIC
-        ${AMBOOT_INC_SHARED} ${AMBOOT_INC_COMMON} ${AMBOOT_INC_PBL} ${AMBOOT_INC_SBL} ${AMBOOT_INC_ROOT})
+        ${AMBOOT_INC_BSP} ${AMBOOT_INC_APP}
+        ${AMBOOT_INC_SVC} ${AMBOOT_INC_DRV} ${AMBOOT_INC_ROOT})
     target_compile_definitions(amboot_host_persist PUBLIC
         AMBOOT_PLATFORM_SIM
         AMBOOT_PERSIST_ENABLED=1
@@ -134,11 +139,13 @@ if(AMBOOT_BUILD_TESTS)
     amboot_add_host_test(test_uds_pbl test_uds_pbl.c amboot_host_pbl)
     set(_app ${CMAKE_CURRENT_SOURCE_DIR}/../app)
     target_sources(test_uds_pbl PRIVATE
-        pbl/protocol/boot_protocol.c
-        ${_app}/uds/Uds.c ${_app}/uds/Uds_Session.c ${_app}/uds/Uds_Reset.c
-        ${_app}/uds/Uds_Rdbi.c ${_app}/uds/Uds_Routine.c ${_app}/uds/Uds_TesterPresent.c)
+        src/svc/protocol/boot_protocol.c
+        ${_app}/src/svc/uds/Uds.c ${_app}/src/svc/uds/Uds_Session.c ${_app}/src/svc/uds/Uds_Reset.c
+        ${_app}/src/svc/uds/Uds_Rdbi.c ${_app}/src/svc/uds/Uds_Routine.c ${_app}/src/svc/uds/Uds_TesterPresent.c)
     target_include_directories(test_uds_pbl PRIVATE
-        ${_app}/uds ${_app}/platform ${_app}/config ${_app}/canif ${_app}/vhal ${_app}/osal)
+        ${_app}/src/svc/uds ${_app}/src/bsp/platform ${_app}/src/bsp/config
+        ${_app}/src/svc/config ${_app}/src/drv/config ${_app}/src/svc/canif
+        ${_app}/src/drv/vhal ${_app}/src/os/osal)
     target_compile_definitions(test_uds_pbl PRIVATE AMBOOT_APP_POLLING)
     amboot_add_host_test(test_boot_persist test_boot_persist.c amboot_host_persist)
 endif()
@@ -182,16 +189,17 @@ if(AMBOOT_BUILD_ARM)
             -DENABLE_FPU)
 
         # S32K144 project configuration (single copy, see sources.json).
-        set(AMBOOT_S32K_CFG_DIR ${CMAKE_CURRENT_SOURCE_DIR}/hal/s32ds/Can_S32K144)
+        set(AMBOOT_S32K_CFG_DIR ${CMAKE_CURRENT_SOURCE_DIR}/src/bsp/s32ds/Can_S32K144)
         set(AMBOOT_ARM_INCLUDE_COMMON
-            ${AMBOOT_INC_SHARED}
-            ${AMBOOT_INC_COMMON}
-            ${CMAKE_CURRENT_SOURCE_DIR}
-            ${CMAKE_CURRENT_SOURCE_DIR}/hal
+            ${AMBOOT_INC_BSP}
+            ${AMBOOT_INC_APP}
+            ${AMBOOT_INC_SVC}
+            ${AMBOOT_INC_DRV}
+            ${AMBOOT_INC_ROOT}
             ${AMBOOT_S32K_CFG_DIR}/generate/include
             ${AMBOOT_S32K_CFG_DIR}/board)
-        set(AMBOOT_ARM_INCLUDE_PBL ${AMBOOT_ARM_INCLUDE_COMMON} ${AMBOOT_INC_PBL})
-        set(AMBOOT_ARM_INCLUDE_SBL ${AMBOOT_ARM_INCLUDE_COMMON} ${AMBOOT_INC_SBL})
+        set(AMBOOT_ARM_INCLUDE_PBL ${AMBOOT_ARM_INCLUDE_COMMON})
+        set(AMBOOT_ARM_INCLUDE_SBL ${AMBOOT_ARM_INCLUDE_COMMON})
 
         set(AMBOOT_RTD_INCLUDE_DIRS
             BaseNXP_TS_T40D2M30I0R0/header
@@ -339,8 +347,9 @@ if(AMBOOT_BUILD_ARM)
         endif()
 
         # ---- SBL: flash capability and BootTable only
-        add_executable(seal_sbl EXCLUDE_FROM_ALL tools/seal_sbl.c pbl/core/crc32.c)
-        target_include_directories(seal_sbl PRIVATE ${AMBOOT_INC_COMMON})
+        add_executable(seal_sbl EXCLUDE_FROM_ALL tools/seal_sbl.c src/svc/crc32.c)
+        target_include_directories(seal_sbl PRIVATE
+            ${AMBOOT_INC_BSP} ${AMBOOT_INC_SVC} ${AMBOOT_INC_DRV})
         target_compile_definitions(seal_sbl PRIVATE AMBOOT_PLATFORM_S32K144)
 
         set(AMBOOT_ARM_SBL_OBJS)

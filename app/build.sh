@@ -44,16 +44,15 @@ fi
 echo "  Toolchain: $(arm-none-eabi-gcc --version | head -1)"
 echo ""
 
-# ---- Check amboot (auto mcu bootloader) integration sources ----
+# ---- Check amboot (auto mcu bootloader) sources ----
 AMBOOT_DIR="${SCRIPT_DIR}/../boot"
-AMBOOT_COMMON_DIR="${SCRIPT_DIR}/../common"
-if [ ! -f "${AMBOOT_COMMON_DIR}/core/boot_manager.c" ]; then
-    echo "ERROR: amboot sources not found at ${AMBOOT_COMMON_DIR}"
-    echo "Keep app/, boot/ and common/ as sibling directories."
+if [ ! -f "${SCRIPT_DIR}/src/svc/amboot/boot_manager.c" ] || [ ! -f "${AMBOOT_DIR}/CMakeLists.txt" ]; then
+    echo "ERROR: amboot sources not found under ${SCRIPT_DIR} or ${AMBOOT_DIR}"
+    echo "Keep app/ and boot/ as sibling directories."
     exit 1
 fi
-echo "  amboot:      ${AMBOOT_DIR}"
-echo "  common:      ${AMBOOT_COMMON_DIR}"
+echo "  amboot boot: ${AMBOOT_DIR}"
+echo "  app amboot:  ${SCRIPT_DIR}/src/svc/amboot"
 echo ""
 
 # ---- Clean + Configure ----
@@ -62,7 +61,7 @@ mkdir -p "${BUILD_DIR}"
 
 cmake -G Ninja \
     -DCMAKE_MAKE_PROGRAM="${CMAKE_NINJA}" \
-    -DCMAKE_TOOLCHAIN_FILE="${CMAKE_SCRIPT_DIR}/cmake/arm-none-eabi-s32k144.cmake" \
+    -DCMAKE_TOOLCHAIN_FILE="${CMAKE_SCRIPT_DIR}/tools/arm-none-eabi-s32k144.cmake" \
     -S "${CMAKE_SCRIPT_DIR}" \
     -B "${CMAKE_BUILD_DIR}"
 

@@ -1,72 +1,72 @@
 {
   "_comment": "单一源文件清单：CMake（boot/CMakeLists.txt）与 S32DS 工程生成脚本（.pi-rtd/setup_rtd_pbl.py）共同读取。增删源文件只改这里。路径相对 boot/；arm.*_rtd 路径相对 arm.rtd_root（hal/mcal，为构建实际用到的 SDK 文件的仓库副本，保持 SDK 目录结构）。",
   "host": {
-    "_comment": "PBL/SBL 分离：pbl/ 与 sbl/ 各自成组，common/ 为两者（及 App）共用的最小集合。",
+    "_comment": "PBL/SBL 分离：pbl/ 与 sbl/ 各自成组，svc/ 为 PBL/SBL 共用的服务与契约。",
     "pbl_core": [
-      "pbl/core/app_table.c",
-      "pbl/core/boot_jump.c",
-      "pbl/core/boot_main.c",
-      "pbl/core/boot_persist.c",
-      "pbl/core/crc32.c",
-      "pbl/core/sbl_loader.c",
-      "../common/core/boot_manager.c"
+      "src/app/pbl/app_table.c",
+      "src/app/pbl/boot_jump.c",
+      "src/app/pbl/boot_main.c",
+      "src/app/pbl/boot_persist.c",
+      "src/svc/crc32.c",
+      "src/app/pbl/sbl_loader.c",
+      "src/svc/amboot/boot_manager.c"
     ],
     "proto": [
-      "pbl/protocol/boot_protocol.c",
-      "pbl/protocol/flash_service.c",
-      "pbl/protocol/isotp.c",
-      "pbl/protocol/uds_server.c"
+      "src/svc/protocol/boot_protocol.c",
+      "src/svc/protocol/flash_service.c",
+      "src/svc/protocol/isotp.c",
+      "src/svc/protocol/uds_server.c"
     ],
     "sbl_core": [
-      "sbl/sbl_api.c",
-      "sbl/boot_table.c",
-      "sbl/flash_engine.c"
+      "src/drv/sbl/sbl_api.c",
+      "src/svc/boot_table.c",
+      "src/drv/sbl/flash_engine.c"
     ],
     "sbl_persist": [
-      "sbl/boot_persist.c"
+      "src/drv/sbl/boot_persist.c"
     ],
     "sim": [
-      "hal/pal/common/hal_crc_sw.c",
-      "hal/pal/sim/hal_clock_sim.c",
-      "hal/pal/sim/hal_comm_sim.c",
-      "hal/pal/sim/hal_flash_sim.c",
-      "hal/pal/sim/hal_irq_sim.c",
-      "hal/pal/sim/hal_memory_sim.c",
-      "hal/pal/sim/hal_system_sim.c",
-      "hal/pal/sim/hal_time_sim.c",
-      "hal/pal/sim/hal_wdog_sim.c",
-      "hal/pal/sim/sim_board.c"
+      "src/hal/pal/common/hal_crc_sw.c",
+      "src/hal/pal/sim/hal_clock_sim.c",
+      "src/hal/pal/sim/hal_comm_sim.c",
+      "src/hal/pal/sim/hal_flash_sim.c",
+      "src/hal/pal/sim/hal_irq_sim.c",
+      "src/hal/pal/sim/hal_memory_sim.c",
+      "src/hal/pal/sim/hal_system_sim.c",
+      "src/hal/pal/sim/hal_time_sim.c",
+      "src/hal/pal/sim/hal_wdog_sim.c",
+      "src/hal/pal/sim/sim_board.c"
     ],
     "app_shared": [
-      "../common/core/amboot_app.c"
+      "src/svc/amboot/amboot_app.c"
     ]
   },
   "arm": {
-    "rtd_root": "hal/mcal",
+    "rtd_root": "src/hal/mcal",
     "pbl_core": [
-      "pbl/core/app_table.c",
-      "pbl/core/boot_jump.c",
-      "pbl/core/boot_main.c",
-      "pbl/core/boot_persist.c",
-      "pbl/core/crc32.c",
-      "pbl/core/sbl_loader.c",
-      "../common/core/boot_manager.c"
+      "src/app/pbl/app_table.c",
+      "src/app/pbl/boot_jump.c",
+      "src/app/pbl/boot_main.c",
+      "src/app/pbl/boot_persist.c",
+      "src/svc/crc32.c",
+      "src/app/pbl/sbl_loader.c",
+      "src/svc/amboot/boot_manager.c"
     ],
     "pbl_proto": [
-      "pbl/protocol/boot_protocol.c",
-      "pbl/protocol/flash_service.c",
-      "pbl/protocol/isotp.c",
-      "pbl/protocol/uds_server.c"
+      "src/svc/protocol/boot_protocol.c",
+      "src/svc/protocol/flash_service.c",
+      "src/svc/protocol/isotp.c",
+      "src/svc/protocol/uds_server.c"
     ],
     "pbl_mcal": [
-      "hal/pal/s32k144/mcal/hal_clock_mcal.c",
-      "hal/pal/s32k144/mcal/hal_comm_mcal.c",
-      "hal/pal/s32k144/mcal/hal_irq_mcal.c",
-      "hal/pal/s32k144/mcal/hal_pinmux_mcal.c",
-      "hal/pal/s32k144/mcal/hal_system_mcal.c",
-      "hal/pal/s32k144/mcal/hal_time_mcal.c",
-      "hal/pal/s32k144/mcal/hal_wdog_mcal.c",
-      "hal/pal/s32k144/hal_memory_s32k144.c"
+      "src/hal/pal/s32k144/mcal/hal_clock_mcal.c",
+      "src/hal/pal/s32k144/mcal/hal_comm_mcal.c",
+      "src/hal/pal/s32k144/mcal/hal_irq_mcal.c",
+      "src/hal/pal/s32k144/mcal/hal_pinmux_mcal.c",
+      "src/hal/pal/s32k144/mcal/hal_system_mcal.c",
+      "src/hal/pal/s32k144/mcal/hal_time_mcal.c",
+      "src/hal/pal/s32k144/mcal/hal_wdog_mcal.c",
+      "src/hal/pal/s32k144/hal_memory_s32k144.c"
     ],
     "pbl_rtd": [
       "CanIf_TS_T40D2M30I0R0/src/CanIf.c",
@@ -124,44 +124,44 @@
       "Rte_TS_T40D2M30I0R0/src/SchM_Port.c"
     ],
     "pbl_config": [
-      "hal/s32ds/Can_S32K144/board/Port_Ci_Port_Ip_Cfg.c",
-      "hal/s32ds/Can_S32K144/generate/src/CanIf_Cfg.c",
-      "hal/s32ds/Can_S32K144/generate/src/CanIf_PBcfg.c",
-      "hal/s32ds/Can_S32K144/generate/src/Can_43_FLEXCAN_Ipw_PBcfg.c",
-      "hal/s32ds/Can_S32K144/generate/src/Can_43_FLEXCAN_PBcfg.c",
-      "hal/s32ds/Can_S32K144/generate/src/Clock_Ip_Cfg.c",
-      "hal/s32ds/Can_S32K144/generate/src/Clock_Ip_PBcfg.c",
-      "hal/s32ds/Can_S32K144/generate/src/FlexCAN_Ip_PBcfg.c",
-      "hal/s32ds/Can_S32K144/generate/src/IntCtrl_Ip_Cfg.c",
-      "hal/s32ds/Can_S32K144/generate/src/Mcu_Cfg.c",
-      "hal/s32ds/Can_S32K144/generate/src/Mcu_PBcfg.c",
-      "hal/s32ds/Can_S32K144/generate/src/Mpu_Ip_Cfg.c",
-      "hal/s32ds/Can_S32K144/generate/src/OsIf_Cfg.c",
-      "hal/s32ds/Can_S32K144/generate/src/Platform_Cfg.c",
-      "hal/s32ds/Can_S32K144/generate/src/Platform_Ipw_Cfg.c",
-      "hal/s32ds/Can_S32K144/generate/src/Power_Ip_Cfg.c",
-      "hal/s32ds/Can_S32K144/generate/src/Power_Ip_PBcfg.c",
-      "hal/s32ds/Can_S32K144/generate/src/Ram_Ip_Cfg.c",
-      "hal/s32ds/Can_S32K144/generate/src/Ram_Ip_PBcfg.c"
+      "src/bsp/s32ds/Can_S32K144/board/Port_Ci_Port_Ip_Cfg.c",
+      "src/bsp/s32ds/Can_S32K144/generate/src/CanIf_Cfg.c",
+      "src/bsp/s32ds/Can_S32K144/generate/src/CanIf_PBcfg.c",
+      "src/bsp/s32ds/Can_S32K144/generate/src/Can_43_FLEXCAN_Ipw_PBcfg.c",
+      "src/bsp/s32ds/Can_S32K144/generate/src/Can_43_FLEXCAN_PBcfg.c",
+      "src/bsp/s32ds/Can_S32K144/generate/src/Clock_Ip_Cfg.c",
+      "src/bsp/s32ds/Can_S32K144/generate/src/Clock_Ip_PBcfg.c",
+      "src/bsp/s32ds/Can_S32K144/generate/src/FlexCAN_Ip_PBcfg.c",
+      "src/bsp/s32ds/Can_S32K144/generate/src/IntCtrl_Ip_Cfg.c",
+      "src/bsp/s32ds/Can_S32K144/generate/src/Mcu_Cfg.c",
+      "src/bsp/s32ds/Can_S32K144/generate/src/Mcu_PBcfg.c",
+      "src/bsp/s32ds/Can_S32K144/generate/src/Mpu_Ip_Cfg.c",
+      "src/bsp/s32ds/Can_S32K144/generate/src/OsIf_Cfg.c",
+      "src/bsp/s32ds/Can_S32K144/generate/src/Platform_Cfg.c",
+      "src/bsp/s32ds/Can_S32K144/generate/src/Platform_Ipw_Cfg.c",
+      "src/bsp/s32ds/Can_S32K144/generate/src/Power_Ip_Cfg.c",
+      "src/bsp/s32ds/Can_S32K144/generate/src/Power_Ip_PBcfg.c",
+      "src/bsp/s32ds/Can_S32K144/generate/src/Ram_Ip_Cfg.c",
+      "src/bsp/s32ds/Can_S32K144/generate/src/Ram_Ip_PBcfg.c"
     ],
-    "pbl_startup": "pbl/startup_s32k144.S",
-    "pbl_ld": "pbl/s32k144_pbl.ld",
+    "pbl_startup": "src/bsp/pbl/startup_s32k144.S",
+    "pbl_ld": "src/bsp/pbl/s32k144_pbl.ld",
     "sbl_core": [
-      "sbl/sbl_api.c",
-      "sbl/boot_table.c",
-      "sbl/flash_engine.c",
-      "sbl/boot_persist.c"
+      "src/drv/sbl/sbl_api.c",
+      "src/svc/boot_table.c",
+      "src/drv/sbl/flash_engine.c",
+      "src/drv/sbl/boot_persist.c"
     ],
     "sbl_mcal": [
-      "hal/pal/s32k144/mcal/hal_flash_fls.c",
-      "hal/pal/s32k144/mcal/hal_system_mcal.c"
+      "src/hal/pal/s32k144/mcal/hal_flash_fls.c",
+      "src/hal/pal/s32k144/mcal/hal_system_mcal.c"
     ],
     "sbl_rtd": [
       "Fls_TS_T40D2M30I0R0/src/Ftfc_Fls_Ip.c"
     ],
     "sbl_config": [
-      "hal/s32ds/Can_S32K144/generate/src/Ftfc_Fls_Ip_PBcfg.c"
+      "src/bsp/s32ds/Can_S32K144/generate/src/Ftfc_Fls_Ip_PBcfg.c"
     ],
-    "sbl_ld": "sbl/s32k144_sbl.ld"
+    "sbl_ld": "src/bsp/sbl/s32k144_sbl.ld"
   }
 }

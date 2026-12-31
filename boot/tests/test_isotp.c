@@ -2,7 +2,7 @@
  * amboot (auto mcu bootloader) - ISO-TP transport tests (classic CAN and CAN FD).
  */
 #include "test_common.h"
-#include "pbl/protocol/isotp.h"
+#include "svc/protocol/isotp.h"
 #include "hal/hal_comm.h"
 #include "hal/hal_time.h"
 

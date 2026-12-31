@@ -1,6 +1,6 @@
 #  移植指南
 
-本文档说明如何把 `` 移植到新的 MCU/硬件平台。核心原则：**只改 L1/L2（配置、PAL、链接脚本、启动文件），不修改 L3 核心逻辑**；所有寄存器访问限制在 `hal/pal/<platform>/`；移植完成后必须验证约束 C1–C8。S32K144 作为参考平台给出具体参数。
+本文档说明如何把 `` 移植到新的 MCU/硬件平台。核心原则：**只改 L1/L2（配置、PAL、链接脚本、启动文件），不修改 L3 核心逻辑**；所有寄存器访问限制在 `src/hal/pal/<platform>/`；移植完成后必须验证约束 C1–C8。S32K144 作为参考平台给出具体参数。
 
 ---
 
@@ -9,13 +9,13 @@
 在开始移植前逐项确认并勾选：
 
 - [ ] 实现 `hal_flash_*`：确认扇区粒度、编程对齐、擦除/编程命令时序、擦写时取指约束（是否需要 RAM 执行）
-- [ ] 确定 PBL / APP 分区基址与大小（4 KB 或本芯片扇区对齐、互不重叠、位于 Flash 内），更新 PBL 启动候选配置宏与 SBL `sbl/boot_table.c` 的 BootTable 条目
+- [ ] 确定 PBL / APP 分区基址与大小（4 KB 或本芯片扇区对齐、互不重叠、位于 Flash 内），更新 PBL 启动候选配置宏与 SBL `src/svc/boot_table.c` 的 BootTable 条目
 - [ ] 确认 RAM 中可跨复位保留的区域（Retention 或备份域），确认 `BOOT_MGR` 地址与 PBL/App 双方链接脚本一致
 - [ ] 确认 SBL 执行区满足取指性能要求（S32K144 使用 SRAM_L `0x1FFF8000`，16 KB）
 - [ ] 实现 `hal_set_vtor` / `hal_set_msp` / `hal_branch_to` 跳转契约
 - [ ] 提供刷写模式外设初始化序列（`hal_clock_init`、`hal_pinmux_init`、`hal_time_init`、`hal_irq_init`、`hal_comm_init`、`hal_wdog_init`、`hal_flash_init`）
 - [ ] 验证正常启动路径下所有外设寄存器保持复位值（零外设初始化）
-- [ ] 提供 CRC32 与可选签名校验实现（可复用 `hal/pal/common/hal_crc_sw.c` 或覆盖为硬件 CRC）
+- [ ] 提供 CRC32 与可选签名校验实现（可复用 `src/hal/pal/common/hal_crc_sw.c` 或覆盖为硬件 CRC）
 - [ ] 链接脚本双端保留 `BOOT_MGR`（`.boot_mgr` `NOLOAD`），启动文件不把 VTOR 写 0 后不恢复
 - [ ] 掉电场景启用持久化扇区，并实现 PBL 启动读取 / 复位前调用 RAM SBL 保存写回
 - [ ] 主机模拟测试全部通过；交叉编译 PBL 与 SBL 镜像并检查尺寸/向量表/链接地址
@@ -24,7 +24,7 @@
 
 ## 2. 创建平台配置头文件 `ambootcfg_<platform>.h`
 
-在 `boot/common/include/amboot/` 新建 `ambootcfg_<platform>.h`，至少定义以下宏（参考 `ambootcfg_s32k144.h` / `ambootcfg_sim.h`）：
+在 `boot/src/bsp/include/amboot/` 新建 `ambootcfg_<platform>.h`，至少定义以下宏（参考 `ambootcfg_s32k144.h` / `ambootcfg_sim.h`）：
 
 ```c
 #ifndef AMBOOT_CONFIG_<PLATFORM>_H
@@ -83,7 +83,7 @@
 
 注意事项：
 
-- `AMBOOT_BOOT_MGR_ADDR` 必须是链接脚本中 `BOOT_MGR` 区域的起始地址，长度固定 `AMBOOT_BOOT_MGR_SIZE = 64`；与 `common/include/amboot/boot_manager.h` 中 `BootManager_t` 大小一致（含 `reset_response` 成对字段，`reserved[6]` 填充）。
+- `AMBOOT_BOOT_MGR_ADDR` 必须是链接脚本中 `BOOT_MGR` 区域的起始地址，长度固定 `AMBOOT_BOOT_MGR_SIZE = 64`；与 `src/svc/include/amboot/boot_manager.h` 中 `BootManager_t` 大小一致（含 `reset_response` 成对字段，`reserved[6]` 填充）。
 - `AMBOOT_PERSIST_ADDR/SIZE` 即使不启用持久化也要定义合法值（且不与 App 槽位重叠），因为 `app_table_init()` 会用它们校验槽位范围；若不使用持久化，可将该区域从 App 槽位之外保留。
 - `AMBOOT_APP_COUNT` 当前 `app_table.c` 支持最多 3 个槽位（APP0/APP1/APP2，且 `<= AMBOOT_MAX_APPS = 8`）；若需超过 3 个槽位，扩展 `app_table.c` 的静态表初始化并保持 `ambootcfg.h` 的 `AMBOOT_MAX_APPS` 限制。
 - `AMBOOT_RAM_L_*` / `AMBOOT_RAM_U_*` 等 RAM 区域需在 `hal_ram_range_valid()` 中逐区校验，不假设区域连续。
@@ -91,7 +91,7 @@
 
 ### 2.1 在 `ambootcfg.h` 注册平台宏
 
-在 `boot/common/include/amboot/ambootcfg.h` 的平台选择处新增分支：
+在 `boot/src/bsp/include/amboot/ambootcfg.h` 的平台选择处新增分支：
 
 ```c
 #if defined(AMBOOT_PLATFORM_S32K144)
@@ -105,13 +105,13 @@
 #endif
 ```
 
-并在 CMake 构建（`CMakeLists.txt`）中为对应目标添加 `-DAMBOOT_PLATFORM_<PLATFORM>`；SBL 目标还需 `-DAMBOOT_TARGET_SBL`（使 `AMBOOT_IS_PBL == 0`，启用 SBL 侧服务行为），并按裁剪清单链接 `sbl/boot_table.c`。刷写段表只在 SBL `sbl/boot_table.c` 中维护，PBL 不链接/不解析它。
+并在 CMake 构建（`CMakeLists.txt`）中为对应目标添加 `-DAMBOOT_PLATFORM_<PLATFORM>`；SBL 目标还需 `-DAMBOOT_TARGET_SBL`（使 `AMBOOT_IS_PBL == 0`，启用 SBL 侧服务行为），并按裁剪清单链接 `src/svc/boot_table.c`。刷写段表只在 SBL `src/svc/boot_table.c` 中维护，PBL 不链接/不解析它。
 
 ---
 
 ## 3. HAL 接口清单与实现职责
 
-所有接口声明位于 `boot/hal/`，平台实现放在 `boot/hal/pal/<platform>/`。除 `hal_crc32` 外，下表接口的**唯一实现**应由目标 PAL 提供；主机模拟实现放在 `hal/pal/sim/`。
+所有接口声明位于 `boot/src/hal/`，平台实现放在 `boot/src/hal/pal/<platform>/`。除 `hal_crc32` 外，下表接口的**唯一实现**应由目标 PAL 提供；主机模拟实现放在 `src/hal/pal/sim/`。
 
 ### 3.1 Flash：`hal_flash.h`
 
@@ -196,17 +196,17 @@ int hal_comm_recv(hal_comm_frame_t *frame, uint32_t timeout_ms);
 uint32_t hal_crc32(const uint8_t *data, uint32_t len);
 ```
 
-- 默认实现：`hal/pal/common/hal_crc_sw.c` 调用 `boot/pbl/core/crc32.c` 软件 IEEE 802.3 CRC32（反射多项式 `0xEDB88320`，初值/终值 `0xFFFFFFFF`）。
-- 移植时可直接复用；若平台有硬件 CRC 且结果与 IEEE 802.3 位序/初值/终值完全一致，可在 `hal/pal/<platform>/` 覆盖实现（并从构建中移除或弱化公共实现），主机模拟与目标平台必须通过相同测试向量。
+- 默认实现：`src/hal/pal/common/hal_crc_sw.c` 调用 `boot/src/svc/crc32.c` 软件 IEEE 802.3 CRC32（反射多项式 `0xEDB88320`，初值/终值 `0xFFFFFFFF`）。
+- 移植时可直接复用；若平台有硬件 CRC 且结果与 IEEE 802.3 位序/初值/终值完全一致，可在 `src/hal/pal/<platform>/` 覆盖实现（并从构建中移除或弱化公共实现），主机模拟与目标平台必须通过相同测试向量。
 
 ---
 
 ## 4. 实现 PAL 文件
 
-在 `boot/hal/pal/<platform>/` 下按模块创建实现文件，例如：
+在 `boot/src/hal/pal/<platform>/` 下按模块创建实现文件，例如：
 
 ```text
-boot/hal/pal/<platform>/
+boot/src/hal/pal/<platform>/
 ├── hal_flash_<platform>.c     # hal_flash_*
 ├── hal_system_<platform>.c    # hal_system_*（含跳转、屏障、Retention、复位）
 ├── hal_clock_<platform>.c     # hal_clock_*
@@ -223,9 +223,9 @@ boot/hal/pal/<platform>/
 
 - 启动文件（汇编或 C）：最小化 Reset_Handler/向量表；配置栈顶符号（S32K144 为 `0x20008000`）；`SystemInit` 不为空时也只做 FPU/RAM 等内核级初始化；**不得**配置 SCG/PCC/PORT/WDOG，不得把 `VTOR` 写 0 后不恢复。
 - 链接脚本：PBL、各 App、SBL 分别提供（见下节）。
-- 平台层不得依赖 `core/` 的实现细节；核心不直接 `#include` 平台头文件；`hal/pal/` 内部可使用芯片头文件或寄存器定义。
+- 平台层不得依赖 `core/` 的实现细节；核心不直接 `#include` 平台头文件；`src/hal/pal/` 内部可使用芯片头文件或寄存器定义。
 
-### 4.1 `hal/pal/sim/` 主机模拟参考
+### 4.1 `src/hal/pal/sim/` 主机模拟参考
 
 主机模拟平台已经提供了可测试的 PAL 行为，可作为接口语义参考：
 
@@ -320,7 +320,7 @@ cmake --build build --target arm-sbl
 ```
 
 - 工具链必须已安装（`arm-none-eabi-gcc`/`arm-none-eabi-objcopy` 在 `PATH` 中，或通过 `-DAMBOOT_ARM_GCC=...` 指定）；未安装时 CMake 自动跳过 ARM 目标，仅执行主机测试。
-- 构建定义：PBL 目标 `-DAMBOOT_PLATFORM_S32K144`；SBL 目标额外加 `-DAMBOOT_TARGET_SBL`；SBL 源码清单独立裁剪，不含 `app_table.c`/`boot_jump.c`/`sbl_loader.c`/`amboot_app.c`，包含 `sbl/boot_table.c` 与 `flash_engine.c`。
+- 构建定义：PBL 目标 `-DAMBOOT_PLATFORM_S32K144`；SBL 目标额外加 `-DAMBOOT_TARGET_SBL`；SBL 源码清单独立裁剪，不含 `app_table.c`/`boot_jump.c`/`sbl_loader.c`/`amboot_app.c`，包含 `src/svc/boot_table.c` 与 `flash_engine.c`。
 - 检查 PBL 和 App 的 ELF 向量表：初始 MSP 位于合法 RAM、复位 PC 位于对应区域且 Thumb 位为 1；SBL 函数表位于 `0x1FFF8000`，校验镜像内嵌 CRC；PBL 链接于 `0x00000000` 且 <= 48 KiB。
 
 ---
@@ -350,7 +350,7 @@ cmake --build build --target arm-sbl
 
 - **基础 UDS**：`0x10` 会话切换、`0x27` 仅编程会话可用且 placeholder seed/key 正确/错误分支、`0x22` 读取 DID `F180/F186/F189/F190/F195`、`0x3E` 保持会话、S3 5000 ms 超时恢复默认会话/锁定安全/中止下载。
 - **下载、例程与复位**：按 [PBL 刷写协议 §4](pbl-flash-requirements.md) 检查 `FF03`、F107、`FF00`、App 传输、`0202`、`FF01`、`11 01`。Flash 布局、APP 链接脚本和新 SBL 必须配套。
-- **SBL 裁剪与 BootTable**：确认 SBL 目标不链接 `app_table.c`/`boot_jump.c`/`sbl_loader.c`/`amboot_app.c`，PBL 目标不链接 `flash_engine.c`/`sbl/boot_table.c`；`test_boot_table` 与 `test_uds_pbl` 验证 BootTable 范围保护及 SBL 刷写流程。
+- **SBL 裁剪与 BootTable**：确认 SBL 目标不链接 `app_table.c`/`boot_jump.c`/`sbl_loader.c`/`amboot_app.c`，PBL 目标不链接 `flash_engine.c`/`src/svc/boot_table.c`；`test_boot_table` 与 `test_uds_pbl` 验证 BootTable 范围保护及 SBL 刷写流程。
 - **边界与保护**：Flash 引擎拒绝擦写 PBL/持久化扇区/越界/非对齐/BootTable 外区域；`0x36` 超出声明长度或 `0x37` 未收满/CRC 错误返回负响应。
 - **可选功能**：
   - CAN-FD：编译开启 `AMBOOT_CAN_FD_ENABLED`，验证 64 字节帧、SF/FF/CF 长度与 `0xCC` 填充，经典 CAN 模式仍正常；S32K144 PAL 当前只实现经典 CAN 收发，启用 CAN-FD 需要扩展该 PAL 的 MB/CTRL 配置与收发路径。

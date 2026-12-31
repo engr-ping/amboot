@@ -27,51 +27,16 @@
 
 ```
 amboot/
-├── include/amboot/       # 公共头文件与编译期配置
-│   ├── ambootcfg.h           # 全局配置、协议参数、平台选择
-│   ├── ambootcfg_sim.h       # 主机模拟平台配置
-│   ├── ambootcfg_s32k144.h   # S32K144 平台配置
-│   ├── boot_manager.h           # BootManager 结构与成对读写接口
-│   ├── app_table.h              # App 描述符表与候选选择
-│   ├── boot_main.h              # 启动决策与刷写模式入口
-│   ├── boot_jump.h              # 跳转契约
-│   ├── flash_engine.h           # 范围受控的 Flash 操作
-│   ├── sbl_loader.h             # RAM SBL 加载器
-│   ├── boot_persist.h           # 可选 Flash 持久化镜像
-│   ├── boot_protocol.h          # L4 协议入口
-│   ├── amboot_app.h              # App 侧集成接口
-│   ├── crc32.h                  # 软件 CRC32
-│   └── compiler.h               # 编译器属性抽象
-├── core/                # L3 平台无关核心
-│   ├── boot_main.c              # 正常启动决策 + 刷写模式入口
-│   ├── boot_manager.c           # BootManager 初始化、修复与成对读写
-│   ├── app_table.c              # 描述符校验、候选选择、耗尽位图
-│   ├── boot_jump.c              # 校验向量表并跳转 App
-│   ├── flash_engine.c           # 范围检查、擦写、校验、CRC、标记有效
-│   ├── sbl_loader.c             # SBL 接收、校验与函数表检查（不跳转）
-│   ├── boot_persist.c           # 可选持久化镜像读写
-│   ├── crc32.c                  # 软件 CRC32（IEEE 802.3）
-│   └── amboot_app.c              # App 侧启动确认/请求升级实现
-├── pbl/protocol/            # L4 协议层
-│   ├── isotp.c / isotp.h        # ISO 15765-2（经典 CAN 与可选 CAN-FD）
-│   ├── flash_service.c / .h     # 刷写状态机（下载、暂存、擦写、校验）
-│   ├── uds_server.c / .h        # UDS 服务与调度
-│   └── boot_protocol.c          # 强定义 L4 协议入口
-├── hal/                 # L1 平台无关 HAL 接口头 + L2 平台适配层
-│   ├── hal_flash.h  hal_comm.h  hal_time.h  hal_wdog.h
-│   ├── hal_clock.h  hal_pinmux.h hal_irq.h  hal_memory.h
-│   ├── hal_system.h  hal_crc.h
-│   └── pal/                    # L2 平台适配层
-│       ├── common/hal_crc_sw.c      # 跨平台软件 CRC32 实现
-│       ├── sim/                     # 主机模拟（内存 Flash/RAM、队列 CAN、时间计数）
-│       └── s32k144/                 # S32K144 MCAL 封装（Mcu/Port/Can/Fls/Wdog/时基/中断/系统）
-├── pbl/                 # PBL 启动文件与链接脚本
-├── sbl/                 # SBL：Flash 驱动与 Flash 表（独立镜像，RAM 0x1FFF8000）
-│   ├── sbl_api.c                # SBL 函数表（init / erase / program / table_query / mark_valid），镜像起始
-│   ├── boot_table.c             # SBL 内嵌刷写段表（PBL 不链接，只经函数表查询）
-│   └── s32k144_sbl.ld
-├── tests/               # 主机模拟单元/集成测试
-└── CMakeLists.txt       # CMake + GCC：主机测试（CTest）与可选 ARM 交叉目标
+├── app/src/              # 应用工程（分层见下）
+│   ├── app/              # 应用层：App_Main / App_Led / App_Diag
+│   ├── svc/              # 服务层：UDS / COM / CanIf 及配置
+│   ├── drv/              # 驱动层：VHAL / CAN 驱动及配置
+│   ├── bsp/              # 板级支持：Platform、启动文件、链接脚本、S32DS 配置
+│   ├── os/               # OS 隔离：osal（FreeRTOS+OSAL）、osif
+│   └── hal/              # 硬件抽象：cmsis、mcal（厂商 RTD，只读 PascalCase）
+├── boot/src/             # Bootloader 工程（分层见 §2 下方目录树）
+├── security/             # UDS 0x27 SecurityAccess DLL 工程
+└── doc/                  # 项目统一文档
 ```
 
 统一文档位于项目根目录 [doc/](../doc/README.md)。
@@ -96,23 +61,31 @@ S32K144 参考配置：P-Flash 512 KB（4 KB 扇区、8 字节编程对齐），
 
 ```text
 boot/
-├── common/include/amboot/   # PBL 与 SBL 共用：ambootcfg*.h（平台配置）、sbl_api、boot_persist、crc32
-├── pbl/include/amboot/      # PBL 私有头文件
-├── pbl/core/                # PBL：启动决策、App 表、跳转、SBL 加载、持久化加载、CRC32
-├── pbl/protocol/            # L4 协议层（仅 PBL）：ISO-TP、UDS、刷写请求转换、boot_protocol 入口
-├── pbl/startup_s32k144.S    # PBL 启动文件（FCF 0x400）
-├── pbl/s32k144_pbl.ld
-├── sbl/include/amboot/      # SBL 私有头文件
-├── sbl/                     # SBL（RAM 镜像 0x1FFF8000，只含 Flash 驱动与段表）
-│   ├── sbl_api.c            # 函数表：init / erase / program / table_query / mark_valid
-│   ├── flash_engine.c       # 范围检查、擦写、回读、标记有效
-│   ├── boot_table.c         # 内嵌刷写段表
-│   ├── boot_persist.c       # 持久化镜像保存/擦除（默认关闭）
-│   └── s32k144_sbl.ld
-├── hal/                     # L1 平台无关 HAL 接口头 + L2 平台适配层（不按镜像拆分）
-│   └── pal/                 # common（软件 CRC32）、sim（主机模拟）、s32k144（MCAL 封装）
-├── tests/                   # 主机模拟单元/集成测试
-└── CMakeLists.txt           # CMake + GCC：主机测试（CTest）与可选 ARM 交叉目标
+├── src/
+│   ├── app/
+│   │   ├── pbl/                 # PBL：boot_main、app_table、boot_jump、sbl_loader、boot_persist
+│   │   └── include/amboot/      # PBL 应用层头文件
+│   ├── svc/
+│   │   ├── protocol/            # PBL 协议层：ISO-TP、UDS、flash_service、boot_protocol
+│   │   ├── boot_table.c         # SBL 内嵌刷写段表（SBL 专用）
+│   │   ├── crc32.c              # 软件 CRC32
+│   │   └── include/amboot/      # 服务层契约头文件
+│   ├── drv/
+│   │   └── sbl/                 # SBL：flash_engine、sbl_api、boot_persist
+│   │   └── include/amboot/      # Flash 引擎 / SBL API / 持久化头文件
+│   ├── bsp/
+│   │   ├── pbl/                 # PBL 启动文件与链接脚本
+│   │   ├── sbl/                 # SBL 链接脚本
+│   │   ├── s32ds/Can_S32K144/   # S32DS 生成的 board/generate 配置
+│   │   └── include/amboot/      # ambootcfg*.h 平台配置
+│   ├── os/                      # osal / osif（当前无 OS，保留隔离目录）
+│   └── hal/
+│       ├── hal_*.h              # L1 平台无关 HAL 接口头
+│       ├── pal/                 # common / sim / s32k144 平台适配层
+│       └── mcal/                # 厂商 MCAL/RTD（只读，保持 PascalCase）
+├── tests/                       # 主机模拟单元/集成测试
+├── tools/                       # 构建/烧录/调试工具
+└── CMakeLists.txt               # CMake + GCC：主机测试（CTest）与可选 ARM 交叉目标
 ```
 
 App 固件有效性契约：在槽位末尾 4 字节（`slot_end - 4`）存放有效魔法 `0x55AA55AA`；`mark_app_valid` 在 `slot_end - 8` 处以 8 字节短语 `{0xFFFFFFFF, 0x55AA55AA}` 原子写入。槽位前 8 字节为 Cortex-M 向量表（初始 MSP、复位 PC），启动前会校验 MSP 对齐/落在 RAM 且 PC 落在槽位内。
@@ -148,7 +121,7 @@ cd build && ctest --output-on-failure
 - 主机目标使用系统 C 编译器（GCC/Clang），CMake 配置 `AMBOOT_PLATFORM_SIM`，**不依赖独立的 Makefile**。
 - 主机模拟通过 `AMBOOT_PLATFORM_SIM` 启用，地址布局与 S32K144 保持一致，测试可直接驱动模拟 CAN、Flash、RAM 与时间。
 - 测试覆盖：BootManager、候选选择、SBL 加载/校验/调用、Flash 范围保护、ISO-TP/UDS 刷写与持久化。完整报文、镜像和模拟验收命令见 [PBL 刷写协议 §4](../doc/pbl-flash-requirements.md)。
-- PBL 与 SBL 主机测试分别使用裁剪后的源码库：SBL 目标链接 `sbl/boot_table.c`，不链接 PBL 的 App 表/跳转/SBL 加载器。
+- PBL 与 SBL 主机测试分别使用裁剪后的源码库：SBL 目标链接 `src/svc/boot_table.c`，不链接 PBL 的 App 表/跳转/SBL 加载器。
 
 ### 4.2 可选 ARM 交叉目标
 
@@ -161,7 +134,7 @@ cmake --build build --target arm-sbl
 
 - 需要本机已安装 `arm-none-eabi-gcc`/`arm-none-eabi-objcopy`；若未找到会自动跳过 ARM 自定义目标。
 - 使用 `AMBOOT_PLATFORM_S32K144` 编译；PBL 与 SBL 各自的源文件位于 `pbl/` 与 `sbl/`，启动文件与链接脚本也分别位于这两个目录。
-- SBL 为独立镜像：只链接 `sbl/*` 与 `common/core/boot_manager.c`、`boot/pbl/core/crc32.c`；不包含 `pbl/*`（协议、应用表、跳转、SBL 加载器）。
+- SBL 为独立镜像：只链接 `boot/src/drv/sbl/*` 与 `boot/src/svc/amboot/boot_manager.c`、`boot/src/svc/crc32.c`；不包含 `pbl/*`（协议、应用表、跳转、SBL 加载器）。
 - 若未安装交叉工具链，仅执行主机 CTest 即可完成协议与核心逻辑验证。S32K144 交叉镜像仍需在真实硬件上验证 Flash 擦写时序、CAN 收发与链接脚本布局。
 
 ### 4.3 S32DS 工程
@@ -172,9 +145,9 @@ cmake --build build --target arm-sbl
 
 ## 5. App 集成示例
 
-参考实现位于仓库根目录 `amboot/app`（已链接 `common/core/boot_manager.c`、`common/core/amboot_app.c`）；本节说明接口契约。App 需要：
+参考实现位于仓库根目录 `amboot/app`（已在 `app/src/svc/amboot/` 保留 `boot_manager.c`、`amboot_app.c` 本地副本）；本节说明接口契约。App 需要：
 
-1. 链接 `common/core/boot_manager.c` 与 `common/core/amboot_app.c`（以及工程的 `boot/hal/pal/<platform>` HAL 实现），包含 `common/include` 与 `boot/hal`（App 不需要 `boot/common/include`，平台配置不属于 App）。
+1. 在工程内包含/链接 `boot_manager.c` 与 `amboot_app.c`（`boot/src/svc/amboot/` 为 Bootloader 侧副本，`app/src/svc/amboot/` 为 App 侧副本）以及平台的 `boot/src/hal/pal/<platform>` HAL 实现；头文件包含对应工程的 `src/svc/include` 与 `boot/src/hal`。
 2. 链接脚本声明与 PBL 相同的 `BOOT_MGR` 区域（`0x20000000`，64 B）并以 `NOLOAD` 段放置 `g_boot_mgr`，从 `.bss`/栈中排除。
 3. 启动文件把 `SCB->VTOR` 设置为自身 App 槽位基址（例如 APP0 为 `0x0000C000`），不得写 0 后不恢复。
 4. 集成两个 API（声明在 `amboot/amboot_app.h`）：

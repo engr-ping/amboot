@@ -5,7 +5,7 @@
 #include "amboot/boot_manager.h"
 #include "amboot/crc32.h"
 #include "amboot/sbl_loader.h"
-#include "pbl/protocol/flash_service.h"
+#include "svc/protocol/flash_service.h"
 #include "Uds.h"
 
 static jmp_buf s_jump;
